@@ -1,0 +1,29 @@
+# Credentials and environment
+.env
+.env.*
+!.env.example
+
+# Personal information and conversation data
+memory/
+config/identity.json
+
+# Existing backups
+backups/
+*.backup
+*.backup*
+*.save
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Automation runtime data
+automation/state/
+automation/logs/
+*.log
+
+# Temporary files
+.tmp/
+*.tmp
