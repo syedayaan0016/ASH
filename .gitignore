@@ -27,3 +27,4 @@ automation/logs/
 # Temporary files
 .tmp/
 *.tmp
+automation/proposals/
