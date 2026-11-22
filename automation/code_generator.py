@@ -28,6 +28,16 @@ def create_proposal(relative_path, content):
     if not allowed:
         raise PermissionError(reason)
 
+    # Reject symlinks before resolving the destination.
+    candidate = Path(relative_path)
+    current = PROJECT_ROOT
+
+    for part in candidate.parts:
+        current = current / part
+
+        if current.is_symlink():
+            raise PermissionError("Symlinks are not allowed.")
+
     target = (PROJECT_ROOT / relative_path).resolve()
     proposal_root = PROPOSAL_ROOT.resolve()
 
