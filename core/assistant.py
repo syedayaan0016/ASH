@@ -51,10 +51,10 @@ API_KEY = os.getenv("GROQ_API_KEY")
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 URL = "https://api.groq.com/openai/v1/chat/completions"
 
-MEMORY = "memory/chat.json"
-IDENTITY_FILE = "config/identity.json"
+MEMORY = str(PROJECT_ROOT / "memory" / "chat.json")
+IDENTITY_FILE = str(PROJECT_ROOT / "config" / "identity.json")
 
-os.makedirs("memory", exist_ok=True)
+os.makedirs(PROJECT_ROOT / "memory", exist_ok=True)
 
 
 # Load ASH identity

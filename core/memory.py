@@ -3,8 +3,11 @@ import os
 import re
 import uuid
 from pathlib import Path
-
-PROFILE_FILE = Path("memory/profile.json")
+import sys
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+PROFILE_FILE = _PROJECT_ROOT / "memory" / "profile.json"
 
 ALLOWED_CATEGORIES = {
     "general",
