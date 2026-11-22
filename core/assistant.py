@@ -234,17 +234,27 @@ def chat(question, input_mode="text"):
         logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
         return "My AI service isn't available right now. Please try again later."
 
-    # Distinguish "no keys configured" from cooldown/failure (never misreport).
+    # Distinguish "no keys configured" from cooldown/failure/unexpected errors.
+    # An exception while checking availability must NOT be reported as a
+    # missing API key.
     configured = False
+    availability_check_failed = False
     try:
         if get_router is not None:
-            configured = any(
-                provider.is_available()
-                for provider in get_router().providers.values()
-            )
+            for provider in get_router().providers.values():
+                try:
+                    if provider.is_available():
+                        configured = True
+                except Exception:  # noqa: BLE001
+                    availability_check_failed = True
+                    logger.warning(
+                        "Provider availability check failed: %s",
+                        _sanitize(provider),
+                    )
     except Exception:  # noqa: BLE001
-        configured = False
-    if not configured:
+        availability_check_failed = True
+        logger.warning("Router availability check failed: %s", _sanitize(get_router))
+    if (not configured) and (not availability_check_failed):
         return "My API key isn't configured yet."
 
     stored_messages = load_memory()

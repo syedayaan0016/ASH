@@ -17,6 +17,10 @@ import core.memory as cm
 import automation.ai_planner as ap
 import automation.llm_providers as lp
 
+# Isolate cooldown state from the real repository.
+_cd_tmp = tempfile.mkdtemp()
+lp.COOLDOWN_FILE = Path(_cd_tmp) / "llm_cooldowns.json"
+
 
 # ---------- helpers ----------
 def _setup_dirs(tmp_path):
@@ -340,9 +344,48 @@ def test_autopilot_run_cycle_mocked(tmp_path):
     fake_proposal = {"status": "proposal_created", "path": "automation/proposals/x.py", "size_bytes": 10, "executed": False}
     fake_result = {"task_id": "t1", "proposal": fake_proposal, "requires_approval": True, "executed": False}
     with patch("automation.autopilot.draft_code", return_value="def ash_status(): return 'ASH_READY'"):
-        with patch("automation.coordinator.prepare_code_change", return_value=fake_result):
+        with patch("automation.autopilot.prepare_code_change", return_value=fake_result):
             with patch("automation.task_manager.update_task", return_value={"id": "t1", "status": "awaiting_approval"}):
                 with patch("automation.task_manager.load_tasks", return_value=[{"id": "t1", "status": "pending"}]):
                     res = au.run_cycle("t", "d", "automation/proposals/x.py")
                     print("autopilot result:", res)
                     assert res["status"] in ("awaiting_approval", "blocked")
+
+
+# ---------- Availability detection (correction) ----------
+def test_assistant_availability_exception_not_missing_key(tmp_path):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+
+    class BoomProv:
+        def is_available(self):
+            raise RuntimeError("unexpected check failure")
+
+    class FakeRouter:
+        providers = {"groq": BoomProv()}
+
+    with patch("core.assistant.get_router", return_value=FakeRouter()):
+        with patch("core.assistant.llm_chat", return_value="OK"):
+            r = ca.chat("hi")
+    assert r == "OK"
+
+
+def test_assistant_availability_exception_with_router_failure(tmp_path):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+
+    class BoomProv:
+        def is_available(self):
+            raise RuntimeError("unexpected check failure")
+
+    class FakeRouter:
+        providers = {"groq": BoomProv()}
+
+    with patch("core.assistant.get_router", return_value=FakeRouter()):
+        with patch("core.assistant.llm_chat", side_effect=Exception("network error: x")):
+            r = ca.chat("hi")
+    assert r == "Connection problem. Please try again."
