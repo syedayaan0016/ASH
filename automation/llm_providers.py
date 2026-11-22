@@ -77,6 +77,27 @@ def normalize_code(content):
     return "\n".join(lines).strip()
 
 
+import re as _re
+
+_SECRET_REDACTION_PATTERNS = (
+    _re.compile(r"gsk_[A-Za-z0-9]+"),
+    _re.compile(r"sk-[A-Za-z0-9]+"),
+    _re.compile(r"Bearer\s+\S+", _re.IGNORECASE),
+    _re.compile(r"api[_-]?key\s*[:=]\s*\S+", _re.IGNORECASE),
+)
+
+
+def sanitize_error(exc):
+    """Return a redacted, truncated diagnostic string for an exception.
+
+    Never includes API keys, authorization headers or other secrets.
+    """
+    text = str(exc)
+    for pattern in _SECRET_REDACTION_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text[:500]
+
+
 def extract_json(text):
     """Extract a JSON object or array from an LLM response."""
     if not isinstance(text, str) or not text.strip():

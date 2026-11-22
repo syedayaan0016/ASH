@@ -1,9 +1,9 @@
 from automation.llm_providers import chat as _llm_chat
-from automation.llm_providers import extract_json, normalize_code
+from automation.llm_providers import extract_json, normalize_code, sanitize_error
 from automation.safety import PROJECT_ROOT
 
 
-def ask_groq(prompt):
+def ask_llm(prompt, provider=None):
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt cannot be empty.")
 
@@ -20,9 +20,14 @@ def ask_groq(prompt):
     ]
 
     try:
-        return _llm_chat(messages, provider="groq").strip()
+        return _llm_chat(messages, provider=provider).strip()
     except Exception as error:  # noqa: BLE001 - preserve legacy contract
-        raise RuntimeError(str(error)) from error
+        raise RuntimeError(sanitize_error(error)) from error
+
+
+# Backward-compatible alias: explicitly selects Groq (previous behaviour).
+def ask_groq(prompt):
+    return ask_llm(prompt, provider="groq")
 
 
 def plan_task(title, description=""):
@@ -85,4 +90,4 @@ def draft_code(task_title, task_description):
         "Do not access credentials, environment files, or personal data."
     )
 
-    return normalize_code(ask_groq(prompt))
+    return normalize_code(ask_llm(prompt))

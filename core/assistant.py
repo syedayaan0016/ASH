@@ -1,7 +1,17 @@
 import os
 import json
+import sys
+import logging
 import requests
 from pathlib import Path
+
+# Ensure project root is importable when run as a script (transitional).
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+logger = logging.getLogger("ash.assistant")
+
 from dotenv import load_dotenv
 from core.memory import (
     load_profile,
@@ -16,6 +26,23 @@ from core.context import (
 )
 from core.relevance import select_relevant_history
 from core.conversation import is_likely_follow_up
+
+# Transitional import of the shared provider router (see architecture notes).
+# Only import-related failures are caught; programming errors propagate.
+try:
+    from automation.llm_providers import (
+        chat as llm_chat,
+        ProviderError,
+        get_router,
+        sanitize_error,
+    )
+    _LLM_IMPORT_ERROR = None
+except (ImportError, ModuleNotFoundError) as exc:  # noqa: BLE001
+    llm_chat = None
+    ProviderError = None
+    get_router = None
+    sanitize_error = lambda value: str(value)[:500]  # noqa: E731
+    _LLM_IMPORT_ERROR = exc
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
@@ -203,15 +230,24 @@ def chat(question, input_mode="text"):
     if not question:
         return "I didn't catch that. Could you say it again?"
 
-    if not API_KEY:
+    if llm_chat is None:
+        logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
+        return "My AI service isn't available right now. Please try again later."
+
+    # Distinguish "no keys configured" from cooldown/failure (never misreport).
+    configured = False
+    try:
+        if get_router is not None:
+            configured = any(
+                provider.is_available()
+                for provider in get_router().providers.values()
+            )
+    except Exception:  # noqa: BLE001
+        configured = False
+    if not configured:
         return "My API key isn't configured yet."
 
-    messages = load_memory()
-
-    headers = {
-        "Authorization": f"Bearer {API_KEY}",
-        "Content-Type": "application/json"
-    }
+    stored_messages = load_memory()
 
     system_prompt = SYSTEM + "\n\n" + conversation_context_instruction()
 
@@ -222,67 +258,59 @@ def chat(question, input_mode="text"):
     if input_mode == "voice":
         system_prompt += "\n\n" + voice_context_instruction()
 
-    data = {
-        "model": MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt}
-        ] + build_history(
-            select_relevant_history(
-                messages,
-                question,
-                recent_pairs=2 if is_likely_follow_up(question, messages) else None
-            )
-        ) + [
-            {"role": "user", "content": question}
-        ],
-        "temperature": 0.8,
-        "max_tokens": 500
-    }
+    recent_pairs = (
+        2 if is_likely_follow_up(question, stored_messages) else None
+    )
+    history = build_history(
+        select_relevant_history(
+            stored_messages,
+            question,
+            recent_pairs=recent_pairs,
+        )
+    )
+    llm_messages = (
+        [{"role": "system", "content": system_prompt}]
+        + history
+        + [{"role": "user", "content": question}]
+    )
 
     try:
-        response = requests.post(
-            URL,
-            headers=headers,
-            json=data,
-            timeout=60
-        )
+        answer = llm_chat(llm_messages, temperature=0.8, max_tokens=500)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("AI provider failure: %s", _sanitize(error))
+        return _classify_provider_error(error)
 
-        response.raise_for_status()
+    if not isinstance(answer, str) or not answer.strip():
+        return "I received an empty response. Let's try again."
 
-        answer = response.json()["choices"][0]["message"]["content"]
+    stored_messages.extend([
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": answer},
+    ])
 
-        if not isinstance(answer, str) or not answer.strip():
-            return "I received an empty response. Let's try again."
+    save_memory(stored_messages)
 
-        messages.extend([
-            {"role": "user", "content": question},
-            {"role": "assistant", "content": answer}
-        ])
+    return answer
 
-        save_memory(messages)
 
-        return answer
+def _sanitize(value):
+    return sanitize_error(value)
 
-    except requests.exceptions.HTTPError:
-        if response.status_code == 429:
-            return (
-                "I'm receiving too many requests right now. "
-                "Please wait a few seconds and try again."
-            )
 
+def _classify_provider_error(exc):
+    text = str(exc).lower()
+    if "rate limited" in text or "429" in text:
         return (
-            f"AI server error ({response.status_code}): "
-            f"{response.text[:300]}"
+            "I'm receiving too many requests right now. "
+            "Please wait a few seconds and try again."
         )
-
-    except requests.exceptions.Timeout:
+    if "timeout" in text or "timed out" in text:
         return "That took too long! Let's try again."
-
-    except requests.exceptions.RequestException as error:
-        return f"Connection problem: {error}"
-
-    except (KeyError, IndexError, ValueError, TypeError):
+    if "network error" in text or "connection" in text:
+        return "Connection problem. Please try again."
+    if "no choices" in text or "empty" in text or "unexpected" in text:
         return "I received an unexpected response. Let's try again."
+    return "I'm having trouble reaching the AI service right now. Please try again."
 
 
 
