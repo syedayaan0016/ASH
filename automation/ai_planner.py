@@ -1,82 +1,79 @@
-import os
-import requests
-from dotenv import load_dotenv
-
+from automation.llm_providers import chat as _llm_chat
+from automation.llm_providers import extract_json, normalize_code
 from automation.safety import PROJECT_ROOT
-
-load_dotenv(PROJECT_ROOT / ".env")
-
-API_KEY = os.getenv("GROQ_API_KEY")
-MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 def ask_groq(prompt):
-    if not API_KEY:
-        raise RuntimeError("GROQ_API_KEY is not configured.")
-
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt cannot be empty.")
 
-    response = requests.post(
-        API_URL,
-        headers={
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json",
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are ASH's software development planner. "
+                "Be accurate, concise and security-conscious. "
+                "Never claim code was tested unless it was."
+            ),
         },
-        json={
-            "model": MODEL,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are ASH's software development planner. "
-                        "Be accurate, concise and security-conscious. "
-                        "Never claim code was tested unless it was."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-        },
-        timeout=30,
+        {"role": "user", "content": prompt},
+    ]
+
+    try:
+        return _llm_chat(messages, provider="groq").strip()
+    except Exception as error:  # noqa: BLE001 - preserve legacy contract
+        raise RuntimeError(str(error)) from error
+
+
+def plan_task(title, description=""):
+    """Ask the best available provider for a structured development plan.
+
+    Returns a list of step dictionaries: {title, description, filename?}.
+    Falls back to a single step when the provider's reply is not JSON.
+    """
+    prompt = (
+        "Plan a small, safe Python change for this task.\n"
+        f"Task: {title}\n"
+        f"Description: {description}\n\n"
+        "Return ONLY a JSON array of steps. Each step is an object with keys "
+        '"title", "description" and optional "filename" (a path under '
+        'automation/proposals/). Do not include prose or markdown.'
     )
 
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"Groq request failed with HTTP {response.status_code}."
-        )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are ASH's software development planner. "
+                "Be accurate, concise and security-conscious. "
+                "Never claim code was tested unless it was."
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
 
-    data = response.json()
-    content = data["choices"][0]["message"]["content"]
+    try:
+        reply = _llm_chat(messages)
+    except Exception:
+        reply = ""
 
-    if not isinstance(content, str) or not content.strip():
-        raise RuntimeError("Groq returned an empty response.")
+    plan = extract_json(reply)
+    if not isinstance(plan, list) or not plan:
+        return [{"title": title, "description": description}]
 
-    return content.strip()
+    steps = []
+    for item in plan:
+        if not isinstance(item, dict):
+            continue
+        step_title = str(item.get("title") or title).strip()
+        step_description = str(item.get("description") or description).strip()
+        step = {"title": step_title, "description": step_description}
+        filename = item.get("filename")
+        if isinstance(filename, str) and filename.strip():
+            step["filename"] = filename.strip()
+        steps.append(step)
 
-
-def normalize_code(content):
-    """Convert AI output into clean Python source."""
-    if not isinstance(content, str):
-        raise TypeError("AI response must be text.")
-
-    content = content.strip()
-
-    # Convert escaped line breaks into real line breaks.
-    if "\\n" in content and "\n" not in content:
-        content = content.replace("\\r\\n", "\n")
-        content = content.replace("\\n", "\n")
-
-    lines = content.splitlines()
-
-    # Remove Markdown code fences.
-    if lines and lines[0].strip().startswith("```"):
-        lines = lines[1:]
-
-    if lines and lines[-1].strip() == "```":
-        lines = lines[:-1]
-
-    return "\n".join(lines).strip()
+    return steps or [{"title": title, "description": description}]
 
 
 def draft_code(task_title, task_description):
