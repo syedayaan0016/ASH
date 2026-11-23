@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ash"
-version = "0.3.1"
+version = "0.3.2"
 description = "ASH AI personal assistant"
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.32,<3",
     "python-dotenv>=1.0,<2",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "automation*", "providers*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -19,7 +19,9 @@ import automation.llm_providers as lp
 
 # Isolate cooldown state from the real repository.
 _cd_tmp = tempfile.mkdtemp()
-lp.COOLDOWN_FILE = Path(_cd_tmp) / "llm_cooldowns.json"
+import providers.llm as _pl
+_pl.COOLDOWN_FILE = Path(_cd_tmp) / "llm_cooldowns.json"
+lp.COOLDOWN_FILE = _pl.COOLDOWN_FILE
 
 
 # ---------- helpers ----------
@@ -389,3 +391,25 @@ def test_assistant_availability_exception_with_router_failure(tmp_path):
         with patch("core.assistant.llm_chat", side_effect=Exception("network error: x")):
             r = ca.chat("hi")
     assert r == "Connection problem. Please try again."
+
+
+# ---------- Shared provider layer (0.3.2) ----------
+def test_providers_llm_importable():
+    import providers.llm as pl
+    assert hasattr(pl, "chat") and hasattr(pl, "sanitize_error")
+
+
+def test_core_assistant_uses_providers_not_automation():
+    import core.assistant as ca
+    # llm_chat should be providers.llm.chat
+    import providers.llm as pl
+    assert ca.llm_chat is pl.chat
+
+
+def test_shim_parity():
+    import automation.llm_providers as shim
+    import providers.llm as pl
+    for name in ["chat", "ProviderError", "sanitize_error", "get_router",
+                 "available_providers", "normalize_code", "extract_json",
+                 "provider_status", "LLMRouter"]:
+        assert getattr(shim, name) is getattr(pl, name), name

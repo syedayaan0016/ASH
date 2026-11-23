@@ -30,7 +30,7 @@ from core.conversation import is_likely_follow_up
 # Transitional import of the shared provider router (see architecture notes).
 # Only import-related failures are caught; programming errors propagate.
 try:
-    from automation.llm_providers import (
+    from providers.llm import (
         chat as llm_chat,
         ProviderError,
         get_router,
