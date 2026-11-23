@@ -1,3 +1,51 @@
+import os
+
+try:
+    from core.conversation import extract_topic_keywords, extract_decisions
+except Exception:  # noqa: BLE001
+    def extract_topic_keywords(messages, limit=5):
+        return []
+    def extract_decisions(messages, limit=3):
+        return []
+
+# Static registry of features already implemented in ASH. Updated per milestone.
+IMPLEMENTED_FEATURES = frozenset({
+    "contextual conversation memory",
+    "personal memory (user-controlled)",
+    "voice input and output",
+    "relevance-based history selection",
+    "follow-up detection",
+    "multi-provider LLM routing",
+    "task management",
+    "code proposal generation",
+    "approval workflow",
+    "syntax test engine",
+    "safety and path checks",
+    "path anchoring",
+    "packaging (__init__, pyproject)",
+})
+
+
+def build_dynamic_context(messages, question):
+    """Build a bounded dynamic context block (topic, decisions, implemented)."""
+    if os.getenv("ASH_DYNAMIC_CONTEXT", "1").strip() not in ("1", "true", "yes", "on"):
+        return ""
+    parts = []
+    topics = extract_topic_keywords(messages or [], limit=5)
+    if topics:
+        parts.append("Current topic: " + ", ".join(topics))
+    decisions = extract_decisions(messages or [], limit=3)
+    if decisions:
+        parts.append("Recent decisions: " + "; ".join(decisions))
+    if IMPLEMENTED_FEATURES:
+        feat_list = ", ".join(sorted(IMPLEMENTED_FEATURES)[:8])
+        parts.append("Already implemented: " + feat_list)
+    text = "\n".join(parts)
+    if len(text) > 300:
+        text = text[:297] + "..."
+    return text
+
+
 def conversation_context_instruction():
     return """
 CONVERSATIONAL INTELLIGENCE:

@@ -1,5 +1,11 @@
 import re
 
+try:
+    from core.relevance import get_keywords as _get_keywords
+except Exception:  # noqa: BLE001
+    def _get_keywords(text):
+        return set(re.findall(r"[a-z0-9_]{2,}", (text or "").lower()))
+
 
 REFERENCE_PATTERNS = [
     r"\bit\b",
@@ -78,4 +84,108 @@ def is_likely_follow_up(question, messages):
     ):
         return True
 
+    # Heuristic: short question with strong keyword overlap to previous
+    # user message is likely a follow-up.
+    if len(words) <= 6 and len(words) > 0:
+        prev = ""
+        for m in reversed(messages if isinstance(messages, list) else []):
+            if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
+                prev = m["content"]
+                break
+        if prev:
+            overlap = len(_get_keywords(question) & _get_keywords(prev))
+            if overlap >= 2:
+                return True
+            if overlap >= 1 and any(w in {"it", "that", "this", "they", "them"} for w in words):
+                return True
+
     return False
+
+
+_DECISION_MARKERS = (
+    "we decided",
+    "we'll use",
+    "we will use",
+    "let's use",
+    "lets use",
+    "going with",
+    "prefer",
+    "chose",
+    "chosen",
+)
+
+_STOP = {
+    "the", "a", "an", "is", "are", "was", "were", "i", "you", "we", "they",
+    "it", "this", "that", "to", "of", "in", "on", "for", "and", "or", "but",
+    "with", "what", "when", "where", "why", "how", "should", "could", "would",
+    "can", "do", "does", "did", "my", "your", "our", "me", "us", "tell",
+    "about", "please", "explain",
+}
+
+
+def _words(text):
+    return re.findall(r"[a-z0-9_]{2,}", (text or "").lower())
+
+
+def extract_topic_keywords(messages, limit=5):
+    """Return up to ``limit`` topic keywords from the last few user messages."""
+    if not isinstance(messages, list):
+        return []
+    user_texts = [
+        m.get("content", "")
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user"
+        and isinstance(m.get("content"), str)
+    ][-3:]
+    freq = {}
+    for text in user_texts:
+        for kw in _get_keywords(text):
+            if kw in _STOP:
+                continue
+            freq[kw] = freq.get(kw, 0) + 1
+    ranked = sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [kw for kw, _ in ranked[:limit]]
+
+
+def extract_decisions(messages, limit=3):
+    """Extract short decision phrases from user messages (conservative)."""
+    if not isinstance(messages, list):
+        return []
+    results = []
+    seen = set()
+    for m in messages:
+        if not (isinstance(m, dict) and m.get("role") == "user"
+                and isinstance(m.get("content"), str)):
+            continue
+        text = m["content"]
+        lower = text.lower()
+        for marker in _DECISION_MARKERS:
+            idx = lower.find(marker)
+            if idx == -1:
+                continue
+            start = idx + len(marker)
+            tail = text[start:].strip(" :,-")
+            # take up to first sentence boundary
+            for sep in (".", "!", "?", "\n"):
+                pos = tail.find(sep)
+                if pos != -1:
+                    tail = tail[:pos]
+            tail = tail.strip(" :,-")
+            if not tail:
+                continue
+            tokens = [t for t in _words(tail) if t not in _STOP]
+            if not tokens:
+                continue
+            phrase = tail[:80].strip()
+            key = phrase.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append(phrase)
+            if len(results) >= limit:
+                return results
+    return results
+
+
+def _keyword_overlap(a, b):
+    return len(_get_keywords(a) & _get_keywords(b))

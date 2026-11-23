@@ -265,6 +265,14 @@ def chat(question, input_mode="text"):
     if personal_context:
         system_prompt += "\n\n" + personal_context
 
+    try:
+        from core.context import build_dynamic_context
+        dynamic_context = build_dynamic_context(stored_messages, question)
+    except Exception:  # noqa: BLE001
+        dynamic_context = ""
+    if dynamic_context:
+        system_prompt += "\n\n" + dynamic_context
+
     if input_mode == "voice":
         system_prompt += "\n\n" + voice_context_instruction()
 
