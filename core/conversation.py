@@ -127,6 +127,24 @@ def _words(text):
     return re.findall(r"[a-z0-9_]{2,}", (text or "").lower())
 
 
+def sanitize_context_text(text, limit=80):
+    """Normalise user-derived context text before prompt injection.
+
+    Removes control characters and collapses whitespace so extracted
+    decisions cannot inject newlines or terminal escape sequences into the
+    system prompt. The result is always bounded by ``limit``.
+    """
+    if not isinstance(text, str):
+        return ""
+
+    cleaned = "".join(
+        char for char in text
+        if char in "\t\n\r" or ord(char) >= 32
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:limit].strip()
+
+
 def extract_topic_keywords(messages, limit=5):
     """Return up to ``limit`` topic keywords from the last few user messages."""
     if not isinstance(messages, list):
@@ -176,7 +194,7 @@ def extract_decisions(messages, limit=3):
             tokens = [t for t in _words(tail) if t not in _STOP]
             if not tokens:
                 continue
-            phrase = tail[:80].strip()
+            phrase = sanitize_context_text(tail, limit=80)
             key = phrase.lower()
             if key in seen:
                 continue

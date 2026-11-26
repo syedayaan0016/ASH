@@ -19,24 +19,28 @@ Design goals:
 """
 
 import json
+import logging
 import os
 import time
-import uuid
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
-from automation.safety import PROJECT_ROOT
+# Neutral, self-contained project root (do not depend on automation.safety).
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 load_dotenv(PROJECT_ROOT / ".env")
 
 STATE_DIR = PROJECT_ROOT / "automation" / "state"
 COOLDOWN_FILE = STATE_DIR / "llm_cooldowns.json"
 
+logger = logging.getLogger("ash.providers.llm")
+
 DEFAULT_TIMEOUT = 60
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 2048
+OLLAMA_AVAILABILITY_TTL = 30
 
 # Free/low-cost providers first, paid providers last.
 DEFAULT_PRIORITY = [
@@ -82,8 +86,10 @@ import re as _re
 _SECRET_REDACTION_PATTERNS = (
     _re.compile(r"gsk_[A-Za-z0-9]+"),
     _re.compile(r"sk-[A-Za-z0-9]+"),
+    _re.compile(r"AIza[A-Za-z0-9_-]+"),
     _re.compile(r"Bearer\s+\S+", _re.IGNORECASE),
     _re.compile(r"api[_-]?key\s*[:=]\s*\S+", _re.IGNORECASE),
+    _re.compile(r"(?:[?&]key=)[^&\s]+", _re.IGNORECASE),
 )
 
 
@@ -382,17 +388,27 @@ class OllamaProvider:
     def __init__(self):
         self.name = "ollama"
         self.env_key = "OLLAMA_HOST"
+        self._availability_cache = None
 
     def api_key(self):
         return os.getenv("OLLAMA_HOST", "http://localhost:11434").strip()
 
     def is_available(self):
+        now = time.monotonic()
+        if self._availability_cache is not None:
+            checked_at, available = self._availability_cache
+            if now - checked_at < OLLAMA_AVAILABILITY_TTL:
+                return available
+
         host = self.api_key()
         try:
             response = requests.get(f"{host}/api/tags", timeout=3)
-            return response.status_code == 200
+            available = response.status_code == 200
         except requests.RequestException:
-            return False
+            available = False
+
+        self._availability_cache = (now, available)
+        return available
 
     def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
@@ -508,7 +524,14 @@ class LLMRouter:
              provider=None):
         if provider is not None:
             provider_obj = self.providers.get(provider)
-            if provider_obj is None or not provider_obj.is_available():
+            if provider_obj is None:
+                raise ProviderError(f"provider '{provider}' is unknown.")
+            if not provider_obj.is_available():
+                env_key = getattr(provider_obj, "env_key", None)
+                if env_key and not getattr(provider_obj, "api_key", lambda: "")():
+                    raise ProviderError(
+                        f"provider '{provider}' is not available: missing {env_key}."
+                    )
                 raise ProviderError(f"provider '{provider}' is not available.")
             return provider_obj.chat(
                 messages, model=model, temperature=temperature,
@@ -524,7 +547,9 @@ class LLMRouter:
                     max_tokens=max_tokens, timeout=timeout
                 )
             except Exception as error:  # noqa: BLE001 - fall back on any failure
-                errors.append(f"{name}: {error}")
+                sanitized = sanitize_error(error)
+                errors.append(f"{name}: {sanitized}")
+                logger.warning("Provider %s failed: %s", name, sanitized)
                 cooldown = 300 if "rate limited" in str(error).lower() else 60
                 self._cooldown(name, cooldown)
 
@@ -587,3 +612,19 @@ def available_providers():
 
 def provider_status():
     return get_router().status()
+
+
+def classify_error(exc):
+    """Classify an exception as configuration, provider or execution error."""
+    text = sanitize_error(exc).lower()
+    if any(token in text for token in ("missing", "api key", "not configured", "no providers", "not available")):
+        return "configuration"
+    if any(token in text for token in ("rate limited", "http", "network", "timeout", "provider", "429", "5")):
+        return "provider"
+    return "execution"
+
+
+# Backward/alternate names.
+classify_provider_error = classify_error
+error_type = classify_error
+diagnose_error = classify_error

@@ -2,8 +2,14 @@ import json
 import os
 import re
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 import sys
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
@@ -20,6 +26,25 @@ ALLOWED_CATEGORIES = {
 MAX_ITEMS = 200
 MAX_CONTENT_LENGTH = 1000
 ID_PATTERN = re.compile(r"^[a-f0-9]{8}$")
+
+
+@contextmanager
+def _profile_lock():
+    """Serialise profile access across threads and processes on POSIX."""
+    path = Path(PROFILE_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+
+    if fcntl is None:  # pragma: no cover - fallback for platforms without fcntl
+        yield
+        return
+
+    with lock_path.open("w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def empty_profile():
@@ -93,7 +118,7 @@ def validate_profile(profile):
     return True
 
 
-def load_profile():
+def _load_profile_unlocked():
     if not PROFILE_FILE.exists():
         return empty_profile()
 
@@ -108,7 +133,7 @@ def load_profile():
     return profile
 
 
-def save_profile(profile):
+def _save_profile_unlocked(profile):
     validate_profile(profile)
 
     PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -135,13 +160,24 @@ def save_profile(profile):
             temp_file.unlink()
 
 
+def load_profile():
+    with _profile_lock():
+        return _load_profile_unlocked()
+
+
+def save_profile(profile):
+    with _profile_lock():
+        _save_profile_unlocked(profile)
+
+
 def set_memory_enabled(enabled):
     if not isinstance(enabled, bool):
         raise ValueError("Enabled must be True or False.")
 
-    profile = load_profile()
-    profile["enabled"] = enabled
-    save_profile(profile)
+    with _profile_lock():
+        profile = _load_profile_unlocked()
+        profile["enabled"] = enabled
+        _save_profile_unlocked(profile)
 
     return enabled
 
@@ -164,22 +200,23 @@ def add_memory(content, category="general"):
     if category not in ALLOWED_CATEGORIES:
         raise ValueError("Unsupported memory category.")
 
-    profile = load_profile()
+    with _profile_lock():
+        profile = _load_profile_unlocked()
 
-    if not profile["enabled"]:
-        raise PermissionError("Personal memory is disabled.")
+        if not profile["enabled"]:
+            raise PermissionError("Personal memory is disabled.")
 
-    if len(profile["items"]) >= MAX_ITEMS:
-        raise ValueError("Memory storage limit reached.")
+        if len(profile["items"]) >= MAX_ITEMS:
+            raise ValueError("Memory storage limit reached.")
 
-    item = {
-        "id": uuid.uuid4().hex[:8],
-        "category": category,
-        "content": content
-    }
+        item = {
+            "id": uuid.uuid4().hex[:8],
+            "category": category,
+            "content": content
+        }
 
-    profile["items"].append(item)
-    save_profile(profile)
+        profile["items"].append(item)
+        _save_profile_unlocked(profile)
 
     return item
 
@@ -195,19 +232,20 @@ def delete_memory(memory_id):
     if not ID_PATTERN.fullmatch(memory_id):
         raise ValueError("Invalid memory ID.")
 
-    profile = load_profile()
+    with _profile_lock():
+        profile = _load_profile_unlocked()
 
-    original_count = len(profile["items"])
+        original_count = len(profile["items"])
 
-    profile["items"] = [
-        item for item in profile["items"]
-        if item["id"] != memory_id
-    ]
+        profile["items"] = [
+            item for item in profile["items"]
+            if item["id"] != memory_id
+        ]
 
-    if len(profile["items"]) == original_count:
-        return False
+        if len(profile["items"]) == original_count:
+            return False
 
-    save_profile(profile)
+        _save_profile_unlocked(profile)
     return True
 
 
@@ -229,12 +267,13 @@ def update_memory(memory_id, content):
     if len(content) > MAX_CONTENT_LENGTH:
         raise ValueError("Memory content is too long.")
 
-    profile = load_profile()
+    with _profile_lock():
+        profile = _load_profile_unlocked()
 
-    for item in profile["items"]:
-        if item["id"] == memory_id:
-            item["content"] = content
-            save_profile(profile)
-            return item
+        for item in profile["items"]:
+            if item["id"] == memory_id:
+                item["content"] = content
+                _save_profile_unlocked(profile)
+                return item
 
     return None

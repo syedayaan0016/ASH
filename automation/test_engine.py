@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-from automation.safety import PROPOSAL_ROOT
+from automation.safety import PROPOSAL_ROOT, iter_proposal_files
 
 
 def test_python_file(path):
@@ -60,10 +60,7 @@ def test_all_proposals():
 
     results = []
 
-    for path in sorted(PROPOSAL_ROOT.rglob("*.py")):
-        if path.is_symlink():
-            continue
-
+    for path in sorted(iter_proposal_files(PROPOSAL_ROOT)):
         result = test_python_file(path)
 
         results.append({

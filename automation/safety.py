@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,35 @@ def check_proposal_path(relative_path):
         return False, "A filename is required."
 
     return True, "Proposal path approved."
+
+
+def iter_proposal_files(root=None):
+    """Yield regular ``.py`` files inside ``root`` without following symlinks.
+
+    Directory symlinks are pruned during traversal and file symlinks are
+    skipped. Every yielded file is additionally resolved and verified to stay
+    inside the (resolved) proposal root.
+    """
+    root = Path(root) if root is not None else PROPOSAL_ROOT
+    root_resolved = root.resolve()
+
+    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [
+            name for name in dirnames
+            if not (Path(directory) / name).is_symlink()
+        ]
+
+        for name in sorted(filenames):
+            path = Path(directory) / name
+            if path.suffix.lower() != ".py" or path.is_symlink():
+                continue
+            if not path.is_file():
+                continue
+            try:
+                path.resolve().relative_to(root_resolved)
+            except (OSError, ValueError):
+                continue
+            yield path
 
 
 def check_core_modification():

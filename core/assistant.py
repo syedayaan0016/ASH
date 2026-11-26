@@ -2,7 +2,6 @@ import os
 import json
 import sys
 import logging
-import requests
 from pathlib import Path
 
 # Ensure project root is importable when run as a script (transitional).
@@ -35,6 +34,7 @@ try:
         ProviderError,
         get_router,
         sanitize_error,
+        classify_error,
     )
     _LLM_IMPORT_ERROR = None
 except (ImportError, ModuleNotFoundError) as exc:  # noqa: BLE001
@@ -42,15 +42,12 @@ except (ImportError, ModuleNotFoundError) as exc:  # noqa: BLE001
     ProviderError = None
     get_router = None
     sanitize_error = lambda value: str(value)[:500]  # noqa: E731
+    classify_error = lambda value: "execution"
     _LLM_IMPORT_ERROR = exc
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 # Configuration
-API_KEY = os.getenv("GROQ_API_KEY")
-MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-URL = "https://api.groq.com/openai/v1/chat/completions"
-
 MEMORY = str(PROJECT_ROOT / "memory" / "chat.json")
 IDENTITY_FILE = str(PROJECT_ROOT / "config" / "identity.json")
 
@@ -316,7 +313,7 @@ def _sanitize(value):
 
 
 def _classify_provider_error(exc):
-    text = str(exc).lower()
+    text = _sanitize(exc).lower()
     if "rate limited" in text or "429" in text:
         return (
             "I'm receiving too many requests right now. "
@@ -331,6 +328,31 @@ def _classify_provider_error(exc):
     return "I'm having trouble reaching the AI service right now. Please try again."
 
 
+
+
+def _llm_configuration_status():
+    """Return whether at least one provider is configured.
+
+    Mirrors the availability logic in ``chat()`` so the CLI does not block
+    on a single legacy provider key. Availability-check failures are treated
+    as "possibly configured" so transient issues do not prevent attempting
+    a request.
+    """
+    configured = False
+    availability_check_failed = False
+
+    try:
+        if get_router is not None:
+            for provider in get_router().providers.values():
+                try:
+                    if provider.is_available():
+                        configured = True
+                except Exception:  # noqa: BLE001
+                    availability_check_failed = True
+    except Exception:  # noqa: BLE001
+        availability_check_failed = True
+
+    return configured, availability_check_failed
 
 
 def handle_memory_command(command):
@@ -412,8 +434,13 @@ def main():
                 print(f"\\n{NAME}: {handle_memory_command(question)}\\n")
                 continue
 
-            if not API_KEY:
-                print(f"{NAME}: API key missing. Please configure it.")
+            configured, availability_check_failed = _llm_configuration_status()
+
+            if (not configured) and (not availability_check_failed):
+                print(
+                    f"{NAME}: API key missing. "
+                    "Please configure at least one provider."
+                )
                 continue
 
             print(f"\\n{NAME}:", chat(question), "\\n")
@@ -425,3 +452,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+classify_provider_error = classify_error

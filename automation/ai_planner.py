@@ -1,6 +1,10 @@
+import logging
+
 from automation.llm_providers import chat as _llm_chat
 from automation.llm_providers import extract_json, normalize_code, sanitize_error
 from automation.safety import PROJECT_ROOT
+
+logger = logging.getLogger("ash.ai_planner")
 
 
 def ask_llm(prompt, provider=None):
@@ -59,7 +63,8 @@ def plan_task(title, description=""):
 
     try:
         reply = _llm_chat(messages)
-    except Exception:
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Planner LLM call failed: %s", sanitize_error(error))
         reply = ""
 
     plan = extract_json(reply)

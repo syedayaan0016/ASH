@@ -1,11 +1,16 @@
+import logging
+
 from automation.ai_planner import draft_code
 from automation.coordinator import (
     create_development_task,
     prepare_code_change,
 )
+from automation.llm_providers import sanitize_error
 from automation.safety import PROJECT_ROOT
 from automation.test_engine import test_python_file
 from automation.task_manager import update_task
+
+logger = logging.getLogger("ash.autopilot")
 
 
 def run_cycle(title, description, filename):
@@ -50,6 +55,16 @@ def run_cycle(title, description, filename):
             "executed": False,
         }
 
-    except Exception:
-        update_task(task_id, "blocked")
-        raise
+    except Exception as error:  # noqa: BLE001
+        sanitized = sanitize_error(error)
+        try:
+            update_task(task_id, "blocked")
+        except ValueError:
+            pass
+        logger.warning("Autopilot cycle failed: %s", sanitized)
+        return {
+            "status": "blocked",
+            "task_id": task_id,
+            "error": sanitized,
+            "executed": False,
+        }

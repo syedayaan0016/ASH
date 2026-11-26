@@ -411,5 +411,6 @@ def test_shim_parity():
     import providers.llm as pl
     for name in ["chat", "ProviderError", "sanitize_error", "get_router",
                  "available_providers", "normalize_code", "extract_json",
-                 "provider_status", "LLMRouter"]:
+                 "provider_status", "LLMRouter", "classify_error",
+                 "classify_provider_error", "error_type", "diagnose_error"]:
         assert getattr(shim, name) is getattr(pl, name), name

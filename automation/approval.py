@@ -7,6 +7,7 @@ from automation.safety import (
     PROJECT_ROOT,
     PROPOSAL_ROOT,
     check_proposal_path,
+    iter_proposal_files,
 )
 from automation.test_engine import test_python_file
 
@@ -148,10 +149,7 @@ def review_proposals():
     state = _load_state(STATE_FILE)
     results = []
 
-    for path in sorted(PROPOSAL_ROOT.rglob("*.py")):
-        if path.is_symlink() or not path.is_file():
-            continue
-
+    for path in sorted(iter_proposal_files(PROPOSAL_ROOT)):
         relative = str(path.relative_to(PROJECT_ROOT))
         syntax = test_python_file(path)
 
