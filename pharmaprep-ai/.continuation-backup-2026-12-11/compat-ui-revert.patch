@@ -1,0 +1,16 @@
+*** Begin Patch
+*** Update File: frontend/src/lib/api.ts
+@@
+-    const message = data?.error || data?.detail || (typeof data === 'string' ? data : `Request failed (${response.status})`);
+-    const error = new Error(message);
++    const error = new Error(data?.error || data || `Request failed (${response.status})`);
+*** Update File: frontend/src/views/Admin.tsx
+@@
+-    try {
+-      const result = await api<{ status?: string }>(`/api/admin/payments/${target.id}/refund`, { method: 'POST', body: { reason: reason || 'administrative refund' } });
+-      notify(result.status === 'manual-review' ? 'Refund recorded for manual processing.' : 'Refund processed and audited.', result.status === 'manual-review' ? 'info' : 'success');
+-      reload();
+-    }
++    try { await api(`/api/admin/payments/${target.id}/refund`, { method: 'POST', body: { reason: reason || 'administrative refund' } });
++      notify('Refund processed and audited.', 'success'); reload(); }
+*** End Patch

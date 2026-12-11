@@ -1,0 +1,16 @@
+*** Begin Patch
+*** Update File: frontend/src/views/Admin.tsx
+@@
+-    </Modal>
++    </Modal>}
+*** Update File: frontend/src/lib/api.ts
+@@
+-const BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
++const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
+*** Update File: frontend/src/components/Layout.tsx
+@@
+-  const [hash, setHash] = useState('/landing');
++  const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, '') || '/landing');
+@@
+-    onChange();
+*** End Patch
