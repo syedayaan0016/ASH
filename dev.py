@@ -5,7 +5,9 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if PROJECT_ROOT not in sys.path:
@@ -43,6 +45,92 @@ def _print_job(job):
         print(line)
 
 
+def _run_demo():
+    """Run a scripted, fully offline demo against temporary state files."""
+    import automation.background_dev as background
+    import automation.task_manager as tasks
+    import core.assistant as assistant
+    import core.memory as memory
+
+    print("=" * 64)
+    print("ASH CAPABILITY DEMO — offline, isolated, no real state touched")
+    print("=" * 64)
+
+    print("\n[1/5] Provider router")
+    print("Available:", ", ".join(available_providers()) or "(none)")
+    print(json.dumps(provider_status(), indent=2, default=str))
+
+    with tempfile.TemporaryDirectory(prefix="ash_demo_") as directory:
+        root = Path(directory)
+        task_file = root / "tasks.json"
+        job_file = root / "jobs.json"
+        old_profile = memory.PROFILE_FILE
+        memory.PROFILE_FILE = root / "profile.json"
+        try:
+            print("\n[2/5] Task lifecycle and desired-vs-actual state")
+            task = tasks.add_task("Polish the README", "demo", path=task_file)
+            tasks.claim_task(task["id"], path=task_file)
+            tasks.heartbeat_task(task["id"], path=task_file)
+            tasks.update_task(task["id"], "awaiting_approval", path=task_file)
+            print(json.dumps({
+                "task": tasks.load_tasks(path=task_file)[0],
+                "divergences": tasks.desired_status_report(path=task_file),
+            }, indent=2, default=str))
+
+            print("\n[3/5] Memory admission and promotion")
+            memory.set_memory_enabled(True)
+            user_item = memory.add_memory("likes concise demos", "preference")
+            internal = memory.add_memory(
+                "derived: user likes demos", "fact",
+                source="internal", scope="project",
+            )
+            print("user promoted:", user_item["promoted"])
+            print("internal promoted:", internal["promoted"])
+            print("before promotion, injected:", "derived:" in assistant.build_personal_memory_context())
+            memory.promote_memory(internal["id"])
+            print("after promotion, injected:", "derived:" in assistant.build_personal_memory_context())
+
+            print("\n[4/5] Owner verification and orphan recovery")
+            linked = tasks.add_task("Demo orphan", "", path=task_file)
+            owner = background._make_owner()
+            owner["pid"] = 99999999
+            owner["proc_start"] = "1"
+            job = {
+                "id": "demo-orphan",
+                "title": "demo",
+                "status": "running",
+                "task_id": linked["id"],
+                "owner": owner,
+                "started_at": "2000-01-01T00:00:00+00:00",
+                "updated_at": "2000-01-01T00:00:00+00:00",
+            }
+            background._save_jobs({"demo-orphan": job}, job_file=job_file)
+            tasks.update_task(
+                linked["id"], "in_progress", path=task_file,
+                active_job_id="demo-orphan", active_owner_nonce=owner["nonce"],
+            )
+            print("owner classification:", background._classify_job_owner("demo-orphan", job))
+            print(json.dumps(
+                background.recover_orphaned_job(
+                    "demo-orphan", job_file=job_file, task_path=task_file
+                ),
+                indent=2, default=str,
+            ))
+
+            print("\n[5/5] Structured state")
+            print(json.dumps({
+                "tasks": tasks.list_tasks(path=task_file),
+                "jobs": background._load_jobs(job_file),
+                "divergences": {
+                    "tasks": tasks.desired_status_report(path=task_file),
+                    "jobs": background.desired_status_report(job_file=job_file),
+                },
+            }, indent=2, default=str))
+        finally:
+            memory.PROFILE_FILE = old_profile
+    print("\nDemo complete. No repository state was modified.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="ASH background developer")
     subparsers = parser.add_subparsers(dest="command")
@@ -64,6 +152,9 @@ def main():
 
     subparsers.add_parser("jobs", help="List all jobs")
     subparsers.add_parser("providers", help="Show provider availability")
+    subparsers.add_parser(
+        "demo", help="Run a scripted offline capability demo"
+    )
 
     state_parser = subparsers.add_parser(
         "state", help="Show structured ASH state"
@@ -132,6 +223,10 @@ def main():
     if args.command == "providers":
         print("Available:", ", ".join(available_providers()) or "(none)")
         print(json.dumps(provider_status(), indent=2))
+        return
+
+    if args.command == "demo":
+        _run_demo()
         return
 
     if args.command == "state":

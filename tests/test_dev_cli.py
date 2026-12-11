@@ -37,6 +37,16 @@ def test_recover_command_defaults_to_safe_recovery(monkeypatch):
     mocked.assert_called_once_with("job1", allow_unknown_owner=False, reason=None)
 
 
+def test_demo_runs_offline_without_touching_state(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["dev.py", "demo"])
+    dev.main()
+
+    output = capsys.readouterr().out
+    assert "ASH CAPABILITY DEMO" in output
+    assert "[4/5] Owner verification and orphan recovery" in output
+    assert "Demo complete" in output
+
+
 def test_apply_command_forwards_proposal(monkeypatch, capsys):
     with patch.object(
         dev, "apply_approved_proposal", return_value={"status": "applied"}
