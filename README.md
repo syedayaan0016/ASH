@@ -30,8 +30,10 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 
 ```sh
 pip install -r requirements.txt
-python -m core.assistant          # chat with ASH
-python dev.py demo                # offline scripted capability demo
+python ash.py help                # friendly command list
+python ash.py chat                # chat with ASH
+python ash.py demo                # offline scripted capability demo
+python ash.py status              # provider and state summary
 python dev.py state --json        # machine-readable ASH state
 python -m pytest -q               # full test suite
 ```

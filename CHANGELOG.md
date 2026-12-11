@@ -1,0 +1,33 @@
+# ASH changelog
+
+## 0.4.0 foundation — 2026-12-11
+
+### Reliability
+- Worker lifecycle states with explicit transitions, reaper-confirmed thread release, shutdown sessions and overall deadlines.
+- Owner identity using nonce plus Linux process start time; PID reuse is detected via `/proc`.
+- CAS orphan recovery with durable recovery intent, exact task/job linkage and idempotent finalization.
+- Task state file locking, atomic claim, heartbeat, stale-task recovery and desired-vs-actual divergence reports.
+- Provider failure contracts, transient-only cooldowns, retry without final-attempt sleeps, and hardened JSON extraction.
+
+### User control
+- Opt-in memory with admission policy, provenance and explicit promotion of internal evidence.
+- `/memory on|off|add|list|update|delete|promote`.
+- Approved proposals are syntax-checked, backed up and applied only by explicit command.
+
+### Developer experience
+- `dev.py run|status|jobs|providers|state|apply|recover|demo`.
+- `ash chat|demo|status|memory|version` friendly CLI.
+- `python dev.py demo` — offline presentation walkthrough using temporary state.
+- `state --json` exposes jobs, tasks, workers, providers and divergences.
+- Per-test runtime-state isolation; real state files are never mutated by tests.
+
+### Documentation
+- `README.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/DEMO.md`.
+
+### Tests
+- 205 passed, 1 known warning (intentional SystemExit thread-exception test).
+
+### Known limitations
+- Offline LLM operation requires a local Ollama-compatible server.
+- Voice uses Termux commands, not native Android speech APIs.
+- No native Android UI or structured context compaction yet.
