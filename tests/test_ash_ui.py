@@ -16,7 +16,7 @@ from core import __version__
 def test_status_payload_is_machine_readable():
     payload = server.status_payload()
     assert payload["version"] == __version__
-    assert payload["release"] == "Liquid Glass"
+    assert payload["release"] == "Liquid Glass Beta"
     assert set(payload["counts"]) == {"jobs", "tasks", "workers"}
     assert set(payload["divergences"]) == {"tasks", "jobs"}
 
@@ -25,13 +25,18 @@ def test_index_is_self_contained_liquid_glass():
     html = server.index_html()
     assert "ASH" in html
     assert "Liquid Glass" in html
+    assert "BETA" in html
+    assert "Thought trace" in html
+    assert "Memory garden" in html
     assert "backdrop-filter" in html
     assert "http://" not in html
     assert "https://" not in html
 
 
-def test_server_serves_status_chat_and_index(monkeypatch):
+def test_server_serves_status_chat_trace_and_index(monkeypatch):
     monkeypatch.setattr(server, "chat", lambda message: "echo:" + message)
+    server.LAST_CONTEXT.clear()
+    server.LAST_CONTEXT.update({"input_chars": 7, "follow_up": True})
     httpd = server.create_server("127.0.0.1", 0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -43,6 +48,13 @@ def test_server_serves_status_chat_and_index(monkeypatch):
         response = conn.getresponse()
         status = json.loads(response.read())
         assert status["version"] == __version__
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/trace")
+        response = conn.getresponse()
+        trace = json.loads(response.read())
+        assert trace["input_chars"] == 7
         conn.close()
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)

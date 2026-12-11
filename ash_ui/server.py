@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import dev
 from core import __version__
-from core.assistant import chat, handle_memory_command
+from core.assistant import LAST_CONTEXT, chat, handle_memory_command
 from core.memory import list_memories
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -26,7 +26,7 @@ def index_html() -> str:
 def status_payload() -> dict:
     return {
         "version": __version__,
-        "release": "Liquid Glass",
+        "release": "Liquid Glass Beta",
         "providers": dev.available_providers(),
         "provider_status": dev.provider_status(),
         "counts": {
@@ -79,6 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, index_html(), "text/html; charset=utf-8")
         elif path == "/api/status":
             self._json(200, status_payload())
+        elif path == "/api/trace":
+            self._json(200, dict(LAST_CONTEXT))
         elif path == "/api/memory":
             try:
                 self._json(200, {"items": list_memories()})

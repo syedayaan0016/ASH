@@ -127,11 +127,36 @@
   .composer button { min-width: 92px; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border: none; font-weight: 600; }
   .busy { opacity: 0.6; pointer-events: none; }
 
+  .beta {
+    font-size: 9px; letter-spacing: 1px; font-weight: 700;
+    padding: 3px 8px; border-radius: 999px; color: #fff;
+    background: linear-gradient(135deg, #7c5cff, #ff5fa2);
+    margin-left: 6px; vertical-align: middle;
+  }
+  .why { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 14px 20px 0; }
+  .diff-card {
+    padding: 11px 13px; border-radius: 18px;
+    background: var(--glass); border: 1px solid var(--stroke);
+  }
+  .diff-card b { display: block; font-size: 9px; letter-spacing: 1.2px; color: var(--accent); margin-bottom: 4px; }
+  .diff-card span { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .trace-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; padding: 5px 0; border-bottom: 1px solid var(--stroke); }
+  .trace-row span:last-child { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .memory-item { padding: 8px 10px; border-radius: 13px; background: var(--glass); border: 1px solid var(--stroke); margin-bottom: 7px; font-size: 11px; }
+  .memory-item .row { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+  .memory-item .text { color: var(--text); line-height: 1.4; flex: 1; }
+  .badge { font-size: 8px; text-transform: uppercase; letter-spacing: .6px; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--stroke); color: var(--muted); }
+  .badge.on { color: #7CFFB2; border-color: rgba(124,255,178,.4); }
+  .mini { font-size: 9px; padding: 3px 7px; border-radius: 9px; margin-left: 4px; }
+  .pulse { margin-bottom: 7px; font-size: 10px; }
+  .pulse-track { height: 4px; border-radius: 999px; background: var(--glass-strong); margin-top: 4px; overflow: hidden; }
+  .pulse-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 12px; }
     .sidebar { flex-direction: row; flex-wrap: wrap; gap: 12px; padding: 16px; overflow: visible; }
     .sidebar > * { flex: 1 1 140px; }
-    .sidebar .note, .sidebar .memory-form { display: none; }
+    .sidebar .note, .sidebar .memory-form, .why { display: none; }
     .bubble { max-width: 86%; }
   }
 </style>
@@ -149,8 +174,8 @@
                 fill="none" stroke="#8ab4ff" stroke-width="2.4" stroke-linejoin="round"/>
         </svg>
         <div>
-          <h1>ASH</h1>
-          <small>AUTONOMOUS SMART HELPER</small>
+          <h1>ASH <span class="beta">BETA</span></h1>
+          <small>AUTONOMOUS SMART HELPER · v0.9</small>
         </div>
       </div>
 
@@ -163,11 +188,22 @@
       </div>
 
       <div>
-        <div class="section-title">Memory</div>
+        <div class="section-title">Thought trace</div>
+        <div id="traceRows" style="margin-top:8px"></div>
+      </div>
+
+      <div>
+        <div class="section-title">Provider pulse</div>
+        <div id="pulse" style="margin-top:8px"></div>
+      </div>
+
+      <div>
+        <div class="section-title">Memory garden</div>
         <div class="memory-form" style="margin-top:10px">
           <input id="memoryCommand" placeholder="on / list / add general text" maxlength="240">
           <button id="memorySend" class="ghost">Run memory command</button>
         </div>
+        <div id="memoryItems" style="margin-top:10px"></div>
       </div>
 
       <div class="note">Loopback only · no cloud required for the interface · API keys stay on this device.</div>
@@ -178,6 +214,11 @@
       <div class="chat-header">
         <div><h2>Conversation <span class="version" id="version"></span></h2></div>
         <button id="refresh" class="ghost">Refresh status</button>
+      </div>
+      <div class="why">
+        <div class="diff-card"><b>LOCAL FIRST</b><span>Interface runs on your device. No cloud needed to open it.</span></div>
+        <div class="diff-card"><b>MEMORY YOU OWN</b><span>Promote, update or delete anything you teach ASH.</span></div>
+        <div class="diff-card"><b>TRACEABLE</b><span>See what shaped a reply — no black box.</span></div>
       </div>
       <div class="messages" id="messages">
         <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
@@ -208,6 +249,113 @@
     $('messages').scrollTop = $('messages').scrollHeight;
   }
 
+  function renderTrace(trace) {
+    const box = $('traceRows');
+    box.innerHTML = '';
+    const labels = {
+      input_chars: 'Input size',
+      history_messages: 'History used',
+      personal_memory_used: 'Personal memory',
+      dynamic_context_used: 'Dynamic context',
+      follow_up: 'Follow-up',
+      voice_mode: 'Voice mode'
+    };
+    Object.keys(labels).forEach((key) => {
+      const row = document.createElement('div');
+      row.className = 'trace-row';
+      const label = document.createElement('span');
+      label.textContent = labels[key];
+      const value = document.createElement('span');
+      const raw = trace[key];
+      value.textContent = typeof raw === 'boolean' ? (raw ? 'yes' : 'no') : String(raw ?? '—');
+      row.appendChild(label);
+      row.appendChild(value);
+      box.appendChild(row);
+    });
+  }
+
+  function renderPulse(status) {
+    const box = $('pulse');
+    box.innerHTML = '';
+    const entries = Object.entries(status.provider_status || {});
+    if (!entries.length) {
+      box.textContent = 'No provider data.';
+      return;
+    }
+    entries.slice(0, 8).forEach(([name, info]) => {
+      const row = document.createElement('div');
+      row.className = 'pulse';
+      const head = document.createElement('div');
+      head.textContent = name + (info.available ? '' : ' · unavailable');
+      const track = document.createElement('div');
+      track.className = 'pulse-track';
+      const fill = document.createElement('div');
+      fill.className = 'pulse-fill';
+      const cooldown = info.cooldown_remaining || 0;
+      const width = info.available ? Math.max(6, 100 - Math.min(100, cooldown / 3)) : 0;
+      fill.style.width = width + '%';
+      track.appendChild(fill);
+      row.appendChild(head);
+      row.appendChild(track);
+      box.appendChild(row);
+    });
+  }
+
+  function renderMemory(items) {
+    const box = $('memoryItems');
+    box.innerHTML = '';
+    if (!items.length) {
+      box.textContent = 'No saved memories.';
+      return;
+    }
+    items.slice(-8).forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'memory-item';
+      const row = document.createElement('div');
+      row.className = 'row';
+      const text = document.createElement('span');
+      text.className = 'text';
+      text.textContent = '[' + item.category + '] ' + item.content;
+      row.appendChild(text);
+      const badge = document.createElement('span');
+      badge.className = 'badge' + ((item.source === 'user' || item.promoted) ? ' on' : '');
+      badge.textContent = (item.source || 'user') + (item.promoted ? ' · live' : ' · held');
+      row.appendChild(badge);
+      card.appendChild(row);
+
+      const actions = document.createElement('div');
+      if (!item.promoted) {
+        const promote = document.createElement('button');
+        promote.className = 'mini ghost';
+        promote.textContent = 'Promote';
+        promote.addEventListener('click', () => runMemory('promote ' + item.id));
+        actions.appendChild(promote);
+      }
+      const remove = document.createElement('button');
+      remove.className = 'mini ghost';
+      remove.textContent = 'Delete';
+      remove.addEventListener('click', () => runMemory('delete ' + item.id));
+      actions.appendChild(remove);
+      card.appendChild(actions);
+      box.appendChild(card);
+    });
+  }
+
+  async function runMemory(command) {
+    try {
+      const result = await api('/api/memory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command })
+      });
+      addMessage('ash', result.reply || 'Memory updated.');
+      $('memoryCommand').value = '';
+      refresh();
+    } catch (error) {
+      addMessage('ash', 'Memory error: ' + error.message);
+    }
+  }
+
   async function refresh() {
     try {
       const status = await api('/api/status');
@@ -215,6 +363,8 @@
       $('jobs').textContent = status.counts.jobs;
       $('tasks').textContent = status.counts.tasks;
       $('workers').textContent = status.counts.workers;
+      renderPulse(status);
+
       const box = $('providers');
       box.innerHTML = '';
       if (!status.providers.length) {
@@ -228,6 +378,11 @@
           box.appendChild(pill);
         });
       }
+
+      const trace = await api('/api/trace');
+      renderTrace(trace);
+      const memory = await api('/api/memory');
+      renderMemory(memory.items || []);
     } catch (error) {
       addMessage('ash', 'Could not refresh status: ' + error.message);
     }
@@ -251,23 +406,13 @@
       addMessage('ash', 'Connection error: ' + error.message);
     } finally {
       $('composer').classList.remove('busy');
+      refresh();
     }
   });
 
-  $('memorySend').addEventListener('click', async () => {
+  $('memorySend').addEventListener('click', () => {
     const command = $('memoryCommand').value.trim();
-    if (!command) return;
-    try {
-      const result = await api('/api/memory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command })
-      });
-      addMessage('ash', result.reply || 'Memory updated.');
-      $('memoryCommand').value = '';
-    } catch (error) {
-      addMessage('ash', 'Memory error: ' + error.message);
-    }
+    if (command) runMemory(command);
   });
 
   $('refresh').addEventListener('click', refresh);

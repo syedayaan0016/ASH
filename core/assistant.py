@@ -47,6 +47,9 @@ except (ImportError, ModuleNotFoundError) as exc:  # noqa: BLE001
     classify_error = lambda value: "execution"
     _LLM_IMPORT_ERROR = exc
 
+# Non-sensitive diagnostics for the local UI. Never store message text here.
+LAST_CONTEXT = {}
+
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 # Configuration
@@ -228,6 +231,16 @@ def build_personal_memory_context():
     return "\n".join(lines)
 
 
+def _provider_status_snapshot():
+    """Best-effort provider snapshot for the UI trace; never breaks chat."""
+    try:
+        if get_router is not None:
+            return get_router().status()
+    except Exception:  # noqa: BLE001 - diagnostics must not affect replies
+        return {}
+    return {}
+
+
 # Main AI conversation
 def chat(question, input_mode="text"):
     question = question.strip() if isinstance(question, str) else ""
@@ -296,6 +309,18 @@ def chat(question, input_mode="text"):
         + history
         + [{"role": "user", "content": question}]
     )
+
+    # Transparent, privacy-safe trace for the local UI: counts and flags only.
+    LAST_CONTEXT.clear()
+    LAST_CONTEXT.update({
+        "input_chars": len(question),
+        "history_messages": len(history),
+        "personal_memory_used": bool(personal_context),
+        "dynamic_context_used": bool(dynamic_context),
+        "follow_up": recent_pairs is not None,
+        "voice_mode": input_mode == "voice",
+        "provider_status": _provider_status_snapshot(),
+    })
 
     try:
         answer = llm_chat(llm_messages, temperature=0.8, max_tokens=500)

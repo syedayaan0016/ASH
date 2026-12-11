@@ -1,4 +1,5 @@
 """Tests for core.assistant CLI configuration gating."""
+import json
 import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -8,6 +9,28 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import core.assistant as ca
+
+
+def test_chat_records_privacy_safe_trace():
+    class Provider:
+        def is_available(self):
+            return True
+
+    class Router:
+        providers = {"groq": Provider()}
+
+        def status(self):
+            return {"groq": {"available": True, "in_cooldown": False}}
+
+    with patch("core.assistant.get_router", return_value=Router()), \
+         patch("core.assistant.llm_chat", return_value="fine"):
+        ca.chat("hello there")
+
+    trace = ca.LAST_CONTEXT
+    assert trace["input_chars"] == len("hello there")
+    assert "history_messages" in trace
+    assert "personal_memory_used" in trace
+    assert "hello" not in json.dumps(trace)
 
 
 def test_cli_config_status_configured():
