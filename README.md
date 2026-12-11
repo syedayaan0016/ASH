@@ -1,8 +1,8 @@
 # ASH — Autonomous Smart Helper
 
 A privacy-conscious, Android-oriented personal AI assistant built in Python.
-Current release line: **0.3.4 / v0.4.0 foundation** — reliability, recovery and
-explicit user control come before features.
+Current release: **v0.9.0 — Liquid Glass** — a local, zero-dependency web
+interface on top of the v0.4.0 reliability foundation.
 
 > This repository is Python-first. It is not yet a native Android application.
 > Voice and device integration currently go through Termux commands.
@@ -23,8 +23,9 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Tasks:** `automation/task_manager.py` — file-locked state, atomic claim, heartbeat, stale-task recovery, desired-vs-actual status reporting.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
+- **Interface:** `python ash.py ui` serves a local Liquid Glass web UI (loopback only, no external assets).
 - **Developer CLI:** `dev.py run|status|jobs|providers|state|apply|recover|demo`.
-- **Tests:** `python -m pytest -q` — 205 passing, 1 known warning.
+- **Tests:** `python -m pytest -q` — 213 passing, 1 known warning.
 
 ## Quick start
 
@@ -34,6 +35,7 @@ python ash.py help                # friendly command list
 python ash.py chat                # chat with ASH
 python ash.py demo                # offline scripted capability demo
 python ash.py status              # provider and state summary
+python ash.py ui                  # local Liquid Glass web interface
 python dev.py state --json        # machine-readable ASH state
 python -m pytest -q               # full test suite
 ```

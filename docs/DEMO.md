@@ -24,7 +24,8 @@ The final line confirms: `Demo complete. No repository state was modified.`
 1. Open `README.md` and state the goal: reliable, private, Android-oriented personal AI.
 2. Run `python dev.py demo` and walk through the five sections.
 3. Run `python dev.py state --json` to show machine-readable state.
-4. Run `python -m pytest -q` and show the passing count.
+4. Run `python ash.py ui` and open `http://127.0.0.1:8765` to show the Liquid Glass interface.
+5. Run `python -m pytest -q` and show the passing count.
 5. Show `docs/ARCHITECTURE.md` and `docs/SECURITY.md` for design and safety.
 
 ## Other useful commands

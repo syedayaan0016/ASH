@@ -7,7 +7,7 @@ logical; there is no microservices deployment.
 
 | Layer | Modules | Responsibility |
 |---|---|---|
-| Interface | `core/assistant.py`, `core/voice.py`, `dev.py` | CLI chat, Termux voice, developer commands |
+| Interface | `core/assistant.py`, `core/voice.py`, `ash.py`, `ash_ui/`, `dev.py` | CLI chat, Termux voice, local Liquid Glass web UI, developer commands |
 | Core intelligence | `core/context.py`, `core/conversation.py`, `core/relevance.py` | Dynamic context, follow-up detection, history ranking |
 | Memory | `core/memory.py` | Opt-in profile, admission policy, provenance, promotion |
 | Providers | `providers/llm.py`, `automation/llm_providers.py` | 8 adapters, routing, fallback, cooldown, typed failures |

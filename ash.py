@@ -23,6 +23,9 @@ def main(argv=None):
     sub.add_parser("chat", help="Start the conversational assistant")
     sub.add_parser("demo", help="Run the offline capability demo")
     sub.add_parser("status", help="Show provider and state summary")
+    ui = sub.add_parser("ui", help="Start the local Liquid Glass web interface")
+    ui.add_argument("--host", default="127.0.0.1", help="Bind address (loopback by default)")
+    ui.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
 
     memory = sub.add_parser("memory", help="Run a memory command")
     memory.add_argument(
@@ -60,6 +63,19 @@ def main(argv=None):
     if args.command == "memory":
         command = " ".join(["/memory"] + list(args.args)) if args.args else "/memory"
         print(handle_memory_command(command))
+        return 0
+
+    if args.command == "ui":
+        from ash_ui.server import create_server
+        server = create_server(args.host, args.port)
+        print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}")
+        print("Press Ctrl+C to stop. Bound to loopback only.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
         return 0
 
     if args.command == "version":

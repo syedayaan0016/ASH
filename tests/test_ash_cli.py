@@ -27,6 +27,24 @@ def test_demo_command_is_forwarded():
     mocked.assert_called_once_with()
 
 
+def test_ui_command_starts_and_closes_server(monkeypatch):
+    class FakeServer:
+        server_port = 8765
+
+        def serve_forever(self):
+            self.served = True
+
+        def server_close(self):
+            self.closed = True
+
+    fake = FakeServer()
+    monkeypatch.setattr("ash_ui.server.create_server", lambda host, port: fake)
+
+    assert ash.main(["ui", "--port", "9000"]) == 0
+    assert fake.served is True
+    assert fake.closed is True
+
+
 def test_status_command_reports_counts(capsys):
     assert ash.main(["status"]) == 0
     output = capsys.readouterr().out

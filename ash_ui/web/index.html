@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASH · Liquid Glass</title>
+<style>
+  :root {
+    --bg: #05060c;
+    --glass: rgba(255, 255, 255, 0.07);
+    --glass-strong: rgba(255, 255, 255, 0.12);
+    --stroke: rgba(255, 255, 255, 0.18);
+    --text: #eef2ff;
+    --muted: #a9b1cc;
+    --accent: #8ab4ff;
+    --accent2: #c9a7ff;
+    --danger: #ff8fa3;
+    --shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  }
+  body.light {
+    --bg: #f4f2f8;
+    --glass: rgba(255, 255, 255, 0.55);
+    --glass-strong: rgba(255, 255, 255, 0.78);
+    --stroke: rgba(30, 30, 60, 0.12);
+    --text: #191b26;
+    --muted: #5e6378;
+    --accent: #2e5aac;
+    --accent2: #6b4ea8;
+    --shadow: 0 24px 60px rgba(40, 30, 80, 0.16);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+    transition: background 0.4s ease, color 0.4s ease;
+  }
+  .aurora {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(90px);
+    opacity: 0.42;
+    pointer-events: none;
+    animation: drift 18s ease-in-out infinite alternate;
+  }
+  .aurora.one { width: 46vw; height: 46vw; left: -12vw; top: -16vw; background: #3d5bcc; }
+  .aurora.two { width: 40vw; height: 40vw; right: -10vw; bottom: -14vw; background: #9a3fbf; animation-delay: -7s; }
+  .aurora.three { width: 28vw; height: 28vw; left: 45vw; top: 55vh; background: #d06d9e; opacity: 0.24; animation-delay: -12s; }
+  @keyframes drift { to { transform: translate(6vw, 4vh) scale(1.12); } }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 18px;
+    height: 100vh;
+    padding: 18px;
+  }
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--stroke);
+    border-radius: 28px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(26px) saturate(160%);
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+  }
+  .sidebar { padding: 24px; display: flex; flex-direction: column; gap: 20px; overflow: auto; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand svg { width: 42px; height: 42px; flex: none; }
+  .brand h1 { font-size: 22px; margin: 0; letter-spacing: 3px; font-weight: 600; }
+  .brand small { display: block; color: var(--muted); font-size: 11px; letter-spacing: 1px; margin-top: 3px; }
+  .section-title { font-size: 11px; letter-spacing: 1.5px; color: var(--muted); text-transform: uppercase; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-radius: 999px;
+    background: var(--glass-strong); border: 1px solid var(--stroke);
+    font-size: 12px; margin: 0 6px 6px 0;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #7CFFB2; box-shadow: 0 0 10px #7CFFB2; animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: 0.45; } }
+  .stat { display: flex; justify-content: space-between; font-size: 13px; padding: 7px 0; border-bottom: 1px solid var(--stroke); }
+  .stat span:last-child { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .memory-form { display: flex; flex-direction: column; gap: 8px; }
+  input, textarea, button {
+    font: inherit; color: var(--text);
+    background: var(--glass-strong);
+    border: 1px solid var(--stroke);
+    border-radius: 14px; padding: 11px 13px;
+    outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--accent); }
+  button { cursor: pointer; transition: transform 0.15s ease, border-color 0.2s ease; }
+  button:hover { transform: translateY(-1px); border-color: var(--accent); }
+  button:active { transform: translateY(0); }
+  .ghost { background: transparent; font-size: 12px; padding: 8px 10px; }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+  .chat { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .chat-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 24px; border-bottom: 1px solid var(--stroke);
+  }
+  .chat-header h2 { margin: 0; font-size: 15px; letter-spacing: 1px; font-weight: 500; }
+  .version { color: var(--muted); font-size: 12px; margin-left: 8px; }
+  .messages { flex: 1; overflow-y: auto; padding: 26px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: min(74%, 640px);
+    padding: 14px 18px;
+    border-radius: 20px;
+    background: var(--glass-strong);
+    border: 1px solid var(--stroke);
+    line-height: 1.55;
+    font-size: 14px;
+    white-space: pre-wrap;
+    animation: rise 0.28s ease both;
+  }
+  .msg.user .bubble { background: linear-gradient(135deg, rgba(138,180,255,0.28), rgba(201,167,255,0.22)); border-radius: 20px 20px 6px 20px; }
+  .msg.ash .bubble { border-radius: 20px 20px 20px 6px; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .composer { display: flex; gap: 10px; padding: 16px 20px; border-top: 1px solid var(--stroke); }
+  .composer input { flex: 1; }
+  .composer button { min-width: 92px; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border: none; font-weight: 600; }
+  .busy { opacity: 0.6; pointer-events: none; }
+
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 12px; }
+    .sidebar { flex-direction: row; flex-wrap: wrap; gap: 12px; padding: 16px; overflow: visible; }
+    .sidebar > * { flex: 1 1 140px; }
+    .sidebar .note, .sidebar .memory-form { display: none; }
+    .bubble { max-width: 86%; }
+  }
+</style>
+</head>
+<body>
+  <div class="aurora one"></div>
+  <div class="aurora two"></div>
+  <div class="aurora three"></div>
+
+  <div class="app">
+    <aside class="glass sidebar">
+      <div class="brand">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M32 8 C26 18 18 20 10 18 C14 26 12 34 8 40 C16 38 22 42 26 50 C28 45 30 44 32 44 C34 44 36 45 38 50 C42 42 48 38 56 40 C52 34 50 26 54 18 C46 20 38 18 32 8 Z"
+                fill="none" stroke="#8ab4ff" stroke-width="2.4" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h1>ASH</h1>
+          <small>AUTONOMOUS SMART HELPER</small>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">System</div>
+        <div id="providers" style="margin-top:10px"></div>
+        <div class="stat"><span>Jobs</span><span id="jobs">0</span></div>
+        <div class="stat"><span>Tasks</span><span id="tasks">0</span></div>
+        <div class="stat"><span>Workers</span><span id="workers">0</span></div>
+      </div>
+
+      <div>
+        <div class="section-title">Memory</div>
+        <div class="memory-form" style="margin-top:10px">
+          <input id="memoryCommand" placeholder="on / list / add general text" maxlength="240">
+          <button id="memorySend" class="ghost">Run memory command</button>
+        </div>
+      </div>
+
+      <div class="note">Loopback only · no cloud required for the interface · API keys stay on this device.</div>
+      <button id="themeToggle" class="ghost">Switch to light glass</button>
+    </aside>
+
+    <main class="glass chat">
+      <div class="chat-header">
+        <div><h2>Conversation <span class="version" id="version"></span></h2></div>
+        <button id="refresh" class="ghost">Refresh status</button>
+      </div>
+      <div class="messages" id="messages">
+        <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
+      </div>
+      <form class="composer" id="composer">
+        <input id="input" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
+        <button type="submit" id="send">Send</button>
+      </form>
+    </main>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, options) {
+    const response = await fetch(path, options);
+    return response.json();
+  }
+
+  function addMessage(role, text) {
+    const row = document.createElement('div');
+    row.className = 'msg ' + role;
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = text;
+    row.appendChild(bubble);
+    $('messages').appendChild(row);
+    $('messages').scrollTop = $('messages').scrollHeight;
+  }
+
+  async function refresh() {
+    try {
+      const status = await api('/api/status');
+      $('version').textContent = 'v' + status.version + ' · ' + status.release;
+      $('jobs').textContent = status.counts.jobs;
+      $('tasks').textContent = status.counts.tasks;
+      $('workers').textContent = status.counts.workers;
+      const box = $('providers');
+      box.innerHTML = '';
+      if (!status.providers.length) {
+        box.innerHTML = '<span class="pill"><span class="dot"></span>local UI ready</span>';
+      } else {
+        status.providers.forEach((name) => {
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.innerHTML = '<span class="dot"></span>';
+          pill.appendChild(document.createTextNode(name));
+          box.appendChild(pill);
+        });
+      }
+    } catch (error) {
+      addMessage('ash', 'Could not refresh status: ' + error.message);
+    }
+  }
+
+  $('composer').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const message = $('input').value.trim();
+    if (!message) return;
+    addMessage('user', message);
+    $('input').value = '';
+    $('composer').classList.add('busy');
+    try {
+      const result = await api('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message })
+      });
+      addMessage('ash', result.reply || 'No response.');
+    } catch (error) {
+      addMessage('ash', 'Connection error: ' + error.message);
+    } finally {
+      $('composer').classList.remove('busy');
+    }
+  });
+
+  $('memorySend').addEventListener('click', async () => {
+    const command = $('memoryCommand').value.trim();
+    if (!command) return;
+    try {
+      const result = await api('/api/memory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command })
+      });
+      addMessage('ash', result.reply || 'Memory updated.');
+      $('memoryCommand').value = '';
+    } catch (error) {
+      addMessage('ash', 'Memory error: ' + error.message);
+    }
+  });
+
+  $('refresh').addEventListener('click', refresh);
+  $('themeToggle').addEventListener('click', () => {
+    const light = document.body.classList.toggle('light');
+    $('themeToggle').textContent = light ? 'Switch to dark glass' : 'Switch to light glass';
+  });
+
+  refresh();
+</script>
+</body>
+</html>

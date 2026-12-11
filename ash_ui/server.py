@@ -1,0 +1,130 @@
+"""Zero-dependency, loopback-only HTTP interface for ASH v0.9.
+
+No external packages, no cloud service and no device permissions are required.
+The UI is served from ``ash_ui/web/index.html`` with stdlib ``http.server``.
+"""
+from __future__ import annotations
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import dev
+from core import __version__
+from core.assistant import chat, handle_memory_command
+from core.memory import list_memories
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+MAX_BODY = 16_000
+
+
+def index_html() -> str:
+    return (WEB_DIR / "index.html").read_text(encoding="utf-8")
+
+
+def status_payload() -> dict:
+    return {
+        "version": __version__,
+        "release": "Liquid Glass",
+        "providers": dev.available_providers(),
+        "provider_status": dev.provider_status(),
+        "counts": {
+            "jobs": len(dev.list_jobs()),
+            "tasks": len(dev.list_tasks()),
+            "workers": len(dev.list_workers()),
+        },
+        "divergences": {
+            "tasks": dev.task_divergences(),
+            "jobs": dev.job_divergences(),
+        },
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ASH/0.9"
+
+    def log_message(self, format, *args):  # noqa: A002 - stdlib signature
+        """Keep the terminal clean; the UI does not need request logs."""
+
+    def _send(self, code: int, body, content_type: str):
+        data = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, code: int, payload: dict):
+        self._send(code, json.dumps(payload), "application/json; charset=utf-8")
+
+    def _read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            return None
+        if length <= 0 or length > MAX_BODY:
+            return None
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._send(200, index_html(), "text/html; charset=utf-8")
+        elif path == "/api/status":
+            self._json(200, status_payload())
+        elif path == "/api/memory":
+            try:
+                self._json(200, {"items": list_memories()})
+            except (OSError, ValueError) as error:
+                self._json(200, {"items": [], "warning": str(error)})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        payload = self._read_json()
+        if payload is None:
+            self._json(400, {"reply": "Invalid request."})
+            return
+
+        if path == "/api/chat":
+            message = payload.get("message")
+            if not isinstance(message, str) or not message.strip():
+                self._json(400, {"reply": "Please type a message."})
+                return
+            message = message.strip()[:MAX_BODY]
+            try:
+                reply = chat(message)
+            except Exception as error:  # noqa: BLE001 - UI must stay usable
+                reply = f"ASH could not complete that request: {type(error).__name__}"
+            self._json(200, {"reply": reply})
+            return
+
+        if path == "/api/memory":
+            command = payload.get("command")
+            if not isinstance(command, str) or not command.strip():
+                self._json(400, {"reply": "Please provide a memory command."})
+                return
+            command = command.strip()[:MAX_BODY]
+            try:
+                reply = handle_memory_command("/memory " + command)
+                items = list_memories()
+            except (OSError, ValueError) as error:
+                reply = f"Memory error: {error}"
+                items = []
+            self._json(200, {"reply": reply, "items": items})
+            return
+
+        self._json(404, {"error": "not found"})
+
+
+def create_server(host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
+    """Create a loopback-only server; port 0 picks a free port for tests."""
+    return ThreadingHTTPServer((host, port), Handler)

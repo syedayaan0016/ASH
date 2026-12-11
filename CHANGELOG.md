@@ -1,5 +1,14 @@
 # ASH changelog
 
+## 0.9.0 Liquid Glass — 2026-12-11
+
+- Added `ash_ui/`: a zero-dependency, loopback-only HTTP interface.
+- Added `ash.py ui [--host] [--port]` to launch it at `http://127.0.0.1:8765`.
+- Self-contained glass UI with animated aurora, frosted panels, chat, provider/memory panel, light/dark glass.
+- Endpoints: `/api/status`, `/api/chat`, `/api/memory`, `GET /`.
+- Version bumped to 0.9.0 in `core` and `pyproject.toml`.
+- Tests: 213 passed, 1 known warning; live HTTP smoke test passed.
+
 ## 0.4.0 foundation — 2026-12-11
 
 ### Reliability
