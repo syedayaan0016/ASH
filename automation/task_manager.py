@@ -240,9 +240,15 @@ def _parse_timestamp(value):
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    # Legacy records can carry naive timestamps; comparing them with the
+    # timezone-aware "now" below raises TypeError instead of recovering the
+    # stale task. Treat naive values as UTC, as now() does.
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def heartbeat_task(task_id, path=TASK_FILE):

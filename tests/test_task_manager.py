@@ -246,6 +246,23 @@ def test_heartbeat_task_long_running_refreshes_timestamp(tmp_path):
     assert after > before
 
 
+def test_recover_stale_tasks_handles_naive_legacy_timestamps(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    path = tmp_path / "tasks.json"
+    old_naive = (datetime.now(timezone.utc) - timedelta(hours=2)).replace(tzinfo=None).isoformat()
+    recent_naive = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    path.write_text(__import__("json").dumps([
+        {"id": "old-naive", "status": "in_progress", "updated_at": old_naive},
+        {"id": "recent-naive", "status": "in_progress", "updated_at": recent_naive},
+    ]))
+
+    assert tm.recover_stale_tasks(max_age_seconds=3600, path=path) == ["old-naive"]
+    loaded = {t["id"]: t for t in tm.load_tasks(path=path)}
+    assert loaded["old-naive"]["status"] == "blocked"
+    assert loaded["recent-naive"]["status"] == "in_progress"
+
+
 def test_cross_process_concurrent_updates_no_corruption(tmp_path):
     import json
     import subprocess

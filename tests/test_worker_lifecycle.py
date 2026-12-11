@@ -673,6 +673,15 @@ def test_shutdown_timeout_retains_live_worker(tmp_path):
         done = _worker_done_event(job_id)
         assert done is not None and done.wait(timeout=5)
         assert bd.get_worker_state(job_id) == bd.WORKER_COMPLETED
+        # The completion Event is set before the thread actually exits; the
+        # reaper releases the reference only after a join confirms termination.
+        # Waiting on "done" alone races with that reaper under load.
+        reaped = _worker_reaped_event(job_id)
+        assert reaped is not None and reaped.wait(timeout=5)
+        with bd.WORKER_REGISTRY_LOCK:
+            thread = bd.WORKER_REGISTRY.get(job_id, {}).get("thread")
+        if thread is not None:
+            thread.join(timeout=5)
         assert bd.list_workers()[job_id]["thread_alive"] is False
 
     assert bd.shutdown_workers(timeout_seconds=1) == 0

@@ -20,7 +20,7 @@ def run_cycle(title, description, filename):
     try:
         update_task(task_id, "in_progress")
 
-        print("[1/4] Asking Groq to draft code...")
+        print("[1/4] Asking the configured provider to draft code...")
         code = draft_code(title, description)
 
         print("[2/4] Creating isolated proposal...")

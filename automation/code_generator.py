@@ -47,6 +47,9 @@ def create_proposal(relative_path, content):
         raise PermissionError("Target escaped the proposal directory.")
 
     PROPOSAL_ROOT.mkdir(parents=True, exist_ok=True)
+    # check_proposal_path allows nested paths under automation/proposals, so
+    # create any missing subdirectories before opening the new file.
+    target.parent.mkdir(parents=True, exist_ok=True)
 
     if target.exists():
         raise FileExistsError("Proposal already exists. Overwriting is disabled.")

@@ -49,6 +49,28 @@ def test_router_explicit_provider():
     assert not p1.chat.called
 
 
+def test_failure_contract_is_explicit():
+    config = pl.classify_failure(Exception("HTTP 401: invalid api key"))
+    assert config.kind == "configuration"
+    assert not config.retryable and not config.safe_to_retry
+    assert config.cooldown_seconds == 0
+
+    limited = pl.classify_failure(Exception("rate limited (HTTP 429)."))
+    assert limited.kind == "rate_limit"
+    assert limited.retryable and limited.safe_to_retry
+    assert limited.cooldown_seconds == 300
+
+    network = pl.classify_failure(Exception("network error: unreachable"))
+    assert network.kind == "transient"
+    assert network.retryable and network.safe_to_retry
+    assert network.cooldown_seconds == 60
+
+    malformed = pl.classify_failure(Exception("provider: no choices returned."))
+    assert malformed.kind == "invalid_response"
+    assert malformed.retryable and not malformed.safe_to_retry
+    assert malformed.cooldown_seconds == 0
+
+
 def test_provider_decoupling_no_automation_import_required():
     # providers.llm should define PROJECT_ROOT without importing automation.safety
     assert pl.PROJECT_ROOT.name == "ASH" or pl.PROJECT_ROOT.exists()
@@ -85,6 +107,8 @@ def test_ollama_availability_is_cached(monkeypatch):
 def test_classify_error_configuration():
     assert pl.classify_error(Exception("missing GROQ_API_KEY")) == "configuration"
     assert pl.classify_error(Exception("api key not configured")) == "configuration"
+    assert pl.classify_error(Exception("HTTP 401: invalid api key")) == "configuration"
+    assert pl.classify_error(Exception("HTTP 404: model not found")) == "configuration"
 
 
 def test_classify_error_provider():
@@ -135,6 +159,26 @@ def test_malformed_reply_does_not_cooldown(monkeypatch, tmp_path):
     )
     assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
     assert router.cooldowns.get("p1", 0) <= router._now()
+
+
+def test_request_with_retry_does_not_sleep_after_final_attempt(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(pl.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    class Response:
+        status_code = 500
+        ok = False
+
+    monkeypatch.setattr(pl.requests, "request", lambda *args, **kwargs: Response())
+
+    try:
+        pl._request_with_retry("POST", "http://invalid", max_attempts=3)
+    except pl.ProviderError as error:
+        assert "server error" in str(error)
+    else:
+        assert False, "expected ProviderError"
+
+    assert sleeps == [1, 2]
 
 
 def test_transient_provider_errors_do_cooldown(monkeypatch, tmp_path):

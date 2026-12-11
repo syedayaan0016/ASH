@@ -14,11 +14,13 @@ if PROJECT_ROOT not in sys.path:
 from automation.background_dev import (
     get_job,
     list_jobs,
+    list_workers,
     recover_orphaned_job,
     run_development,
     start_development,
 )
 from automation.llm_providers import available_providers, provider_status
+from automation.task_manager import list_tasks
 
 
 def _print_job(job):
@@ -57,6 +59,13 @@ def main():
 
     subparsers.add_parser("jobs", help="List all jobs")
     subparsers.add_parser("providers", help="Show provider availability")
+
+    state_parser = subparsers.add_parser(
+        "state", help="Show structured ASH state"
+    )
+    state_parser.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON"
+    )
 
     recover_parser = subparsers.add_parser(
         "recover",
@@ -113,6 +122,21 @@ def main():
     if args.command == "providers":
         print("Available:", ", ".join(available_providers()) or "(none)")
         print(json.dumps(provider_status(), indent=2))
+        return
+
+    if args.command == "state":
+        data = {
+            "jobs": list_jobs(),
+            "tasks": list_tasks(),
+            "workers": list_workers(),
+            "providers": provider_status(),
+            "available_providers": available_providers(),
+        }
+        if args.json:
+            print(json.dumps(data, indent=2, default=str))
+        else:
+            print(f"Jobs: {len(data['jobs'])}  Tasks: {len(data['tasks'])}  Workers: {len(data['workers'])}")
+            print("Available providers:", ", ".join(data["available_providers"]) or "(none)")
         return
 
     if args.command == "recover":

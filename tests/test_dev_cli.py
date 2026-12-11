@@ -37,6 +37,15 @@ def test_recover_command_defaults_to_safe_recovery(monkeypatch):
     mocked.assert_called_once_with("job1", allow_unknown_owner=False, reason=None)
 
 
+def test_state_command_prints_machine_readable_json(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["dev.py", "state", "--json"])
+    dev.main()
+
+    data = json.loads(capsys.readouterr().out)
+    for key in ("jobs", "tasks", "workers", "providers", "available_providers"):
+        assert key in data
+
+
 def test_recover_command_reconciles_linked_task(tmp_path, monkeypatch, capsys):
     job_file = tmp_path / "dev_jobs.json"
     task_file = tmp_path / "tasks.json"

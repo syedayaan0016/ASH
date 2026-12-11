@@ -46,6 +46,12 @@ def test_cli_config_status_check_failure():
     assert failed is True
 
 
+def test_memory_status_reports_profile_error_instead_of_crashing():
+    with patch("core.assistant.load_profile", side_effect=ValueError("invalid JSON")):
+        result = ca.handle_memory_command("/memory")
+    assert "Memory error" in result
+
+
 def test_classify_provider_error_does_not_leak_secret():
     result = ca._classify_provider_error(Exception("token gsk_abc123 leaked"))
     assert "gsk_abc123" not in result

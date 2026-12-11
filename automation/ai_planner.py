@@ -88,9 +88,9 @@ def plan_task(title, description=""):
 
 def draft_code(task_title, task_description):
     prompt = (
-        "Draft a Python code proposal for this task.\\n"
-        f"Task: {task_title}\\n"
-        f"Description: {task_description}\\n\\n"
+        "Draft a Python code proposal for this task.\n"
+        f"Task: {task_title}\n"
+        f"Description: {task_description}\n\n"
         "Return Python source code only. Do not execute it. "
         "Do not access credentials, environment files, or personal data."
     )

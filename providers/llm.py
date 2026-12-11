@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
@@ -446,19 +447,22 @@ def _request_with_retry(method, url, *, headers=None, json=None, timeout=DEFAULT
             )
         except requests.RequestException as error:
             last_error = ProviderError(f"network error: {error}")
-            time.sleep(2 ** attempt)
+            if attempt < max_attempts - 1:
+                time.sleep(2 ** attempt)
             continue
 
         if response.status_code == 429:
             retry_after = response.headers.get("Retry-After")
             delay = int(retry_after) if retry_after and retry_after.isdigit() else 2 ** attempt
             last_error = ProviderError(f"rate limited (HTTP 429).")
-            time.sleep(min(delay, 30))
+            if attempt < max_attempts - 1:
+                time.sleep(min(delay, 30))
             continue
 
         if 500 <= response.status_code < 600:
             last_error = ProviderError(f"server error (HTTP {response.status_code}).")
-            time.sleep(2 ** attempt)
+            if attempt < max_attempts - 1:
+                time.sleep(2 ** attempt)
             continue
 
         if not response.ok:
@@ -548,11 +552,13 @@ class LLMRouter:
                 )
             except Exception as error:  # noqa: BLE001 - fall back on any failure
                 sanitized = sanitize_error(error)
-                errors.append(f"{name}: {sanitized}")
-                logger.warning("Provider %s failed: %s", name, sanitized)
-                cooldown = _cooldown_seconds_for(error)
-                if cooldown:
-                    self._cooldown(name, cooldown)
+                failure = classify_failure(error)
+                errors.append(f"{name}: [{failure.kind}] {sanitized}")
+                logger.warning(
+                    "Provider %s failed (%s): %s", name, failure.kind, sanitized
+                )
+                if failure.cooldown_seconds:
+                    self._cooldown(name, failure.cooldown_seconds)
 
         raise ProviderError(
             "All providers failed.\n" + "\n".join(errors)
@@ -620,27 +626,57 @@ def classify_error(exc):
     text = sanitize_error(exc).lower()
     if any(token in text for token in ("missing", "api key", "not configured", "no providers", "not available")):
         return "configuration"
-    if any(token in text for token in ("rate limited", "http", "network", "timeout", "provider", "429", "5")):
+    # Permanent HTTP 4xx responses are request/configuration faults, not
+    # transient provider outages. Reporting them as "provider" hid bad keys,
+    # model names and quota/permission errors behind a cooldown narrative.
+    if "http 4" in text and "429" not in text:
+        return "configuration"
+    if any(token in text for token in (
+        "rate limited", "network", "timeout", "timed out", "connection",
+        "server error", "http 5", "429", "provider",
+    )):
         return "provider"
     return "execution"
 
 
-def _cooldown_seconds_for(error):
-    """Return a cooldown window only for transient provider failures.
+@dataclass(frozen=True)
+class ProviderFailure:
+    """Typed provider failure with explicit retry and cooldown policy."""
 
-    Permanent errors (missing keys, HTTP 4xx, malformed replies) must not park
-    a provider in cooldown: doing so hides configuration/request faults and
-    needlessly removes an otherwise usable provider from future fallbacks.
+    message: str
+    kind: str
+    retryable: bool
+    safe_to_retry: bool
+    cooldown_seconds: int
+
+
+def classify_failure(exc) -> ProviderFailure:
+    """Turn a provider exception into an explicit, testable failure contract.
+
+    Kinds:
+      - configuration: bad key/model/quota/permission; do not retry or cool down.
+      - rate_limit: retry later with a longer cooldown.
+      - transient: network/timeout/5xx; retry with a short cooldown.
+      - invalid_response: malformed output; no cooldown, no duplicate side effect.
     """
-    text = sanitize_error(error).lower()
+    text = sanitize_error(exc).lower()
+    if any(token in text for token in (
+        "missing", "api key", "not configured", "no providers", "not available"
+    )) or ("http 4" in text and "429" not in text):
+        return ProviderFailure(text, "configuration", False, False, 0)
     if "rate limited" in text or "429" in text:
-        return 300
+        return ProviderFailure(text, "rate_limit", True, True, 300)
     if any(token in text for token in (
         "network error", "timeout", "timed out", "connection",
         "server error", "http 5",
     )):
-        return 60
-    return 0
+        return ProviderFailure(text, "transient", True, True, 60)
+    return ProviderFailure(text, "invalid_response", True, False, 0)
+
+
+def _cooldown_seconds_for(error):
+    """Backward-compatible cooldown lookup backed by the typed contract."""
+    return classify_failure(error).cooldown_seconds
 
 
 # Backward/alternate names.

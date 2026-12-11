@@ -17,7 +17,8 @@ from core.memory import (
     set_memory_enabled,
     add_memory,
     list_memories,
-    delete_memory
+    delete_memory,
+    update_memory,
 )
 from core.context import (
     conversation_context_instruction,
@@ -358,14 +359,14 @@ def _llm_configuration_status():
 def handle_memory_command(command):
     parts = command.strip().split(maxsplit=3)
 
-    if len(parts) == 1:
-        profile = load_profile()
-        status = "ON" if profile["enabled"] else "OFF"
-        return f"Memory: {status} | Items: {len(profile['items'])}"
-
-    action = parts[1].lower()
-
     try:
+        if len(parts) == 1:
+            profile = load_profile()
+            status = "ON" if profile["enabled"] else "OFF"
+            return f"Memory: {status} | Items: {len(profile['items'])}"
+
+        action = parts[1].lower()
+
         if action == "on":
             set_memory_enabled(True)
             return "Personal memory enabled."
@@ -387,7 +388,7 @@ def handle_memory_command(command):
             if not items:
                 return "No saved memories."
 
-            return "\\n".join(
+            return "\n".join(
                 f"[{item['id']}] ({item['category']}) {item['content']}"
                 for item in items
             )
@@ -402,6 +403,16 @@ def handle_memory_command(command):
                 else "Memory ID not found."
             )
 
+        if action == "update":
+            if len(parts) != 4:
+                return "Usage: /memory update <ID> <new content>"
+
+            return (
+                "Memory updated."
+                if update_memory(parts[2], parts[3])
+                else "Memory ID not found."
+            )
+
         return "Unknown memory command."
 
     except (ValueError, PermissionError, OSError) as error:
@@ -410,28 +421,28 @@ def handle_memory_command(command):
 
 # Terminal interface
 def main():
-    print("\\n" + "=" * 35)
+    print("\n" + "=" * 35)
     print(f"       {NAME} AI ASSISTANT")
     print("=" * 35)
 
-    print(f"\\n{NAME}: Hey! I'm online. ❤️")
+    print(f"\n{NAME}: Hey! I'm online. ❤️")
     print(f"{NAME}: What's happening today?")
     print("Type 'exit' to shut down.")
-    print("Type '/memory' for memory commands.\\n")
+    print("Type '/memory' for memory commands.\n")
 
     while True:
         try:
             question = input("You: ").strip()
 
             if question.lower() in ("exit", "quit", "shutdown"):
-                print(f"\\n{NAME}: Take care! See you soon. ❤️")
+                print(f"\n{NAME}: Take care! See you soon. ❤️")
                 break
 
             if not question:
                 continue
 
             if question.lower() == "/memory" or question.lower().startswith("/memory "):
-                print(f"\\n{NAME}: {handle_memory_command(question)}\\n")
+                print(f"\n{NAME}: {handle_memory_command(question)}\n")
                 continue
 
             configured, availability_check_failed = _llm_configuration_status()
@@ -443,10 +454,10 @@ def main():
                 )
                 continue
 
-            print(f"\\n{NAME}:", chat(question), "\\n")
+            print(f"\n{NAME}:", chat(question), "\n")
 
         except KeyboardInterrupt:
-            print(f"\\n{NAME}: Going offline. Take care! ❤️")
+            print(f"\n{NAME}: Going offline. Take care! ❤️")
             break
 
 

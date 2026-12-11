@@ -44,6 +44,17 @@ def test_rejects_root_itself():
     assert ok is False
 
 
+def test_create_proposal_creates_nested_directories():
+    import automation.code_generator as cg
+    import automation.safety as sf
+
+    relative = "automation/proposals/subdir/mod.py"
+    result = cg.create_proposal(relative, "x = 1\n")
+
+    assert result["path"] == relative
+    assert (sf.PROJECT_ROOT / relative).read_text(encoding="utf-8") == "x = 1\n"
+
+
 def test_iter_proposal_files_skips_symlinked_dirs_and_files(tmp_path):
     proposals = tmp_path / "proposals"
     outside = tmp_path / "outside"
