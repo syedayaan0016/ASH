@@ -27,6 +27,21 @@ def test_extract_json_embedded():
     assert pl.extract_json("text {\"a\": 2} end") == {"a": 2}
 
 
+def test_extract_json_ignores_braces_inside_strings():
+    result = pl.extract_json('prefix {"a": "} not end", "b": 1} suffix')
+    assert result == {"a": "} not end", "b": 1}
+
+
+def test_extract_json_ignores_brackets_inside_strings():
+    result = pl.extract_json('prefix [{"a": "] not end"}] suffix')
+    assert result == [{"a": "] not end"}]
+
+
+def test_extract_json_handles_escaped_quotes():
+    result = pl.extract_json(r'text {"a": "he said \"hi\""} end')
+    assert result == {"a": 'he said "hi"'}
+
+
 def test_sanitize_redacts():
     assert "[REDACTED]" in pl.sanitize_error(Exception("token gsk_abc123 leaked"))
     assert "gsk_abc123" not in pl.sanitize_error(Exception("token gsk_abc123 leaked"))

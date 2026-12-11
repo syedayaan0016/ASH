@@ -2,6 +2,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -37,6 +39,32 @@ def test_memory_update_command_reports_missing_id(tmp_path):
 def test_memory_update_command_validates_usage():
     result = ca.handle_memory_command("/memory update abc")
     assert result.startswith("Usage:")
+
+
+def test_internal_memory_requires_explicit_promotion(tmp_path):
+    cm.PROFILE_FILE = tmp_path / "memory" / "profile.json"
+    cm.set_memory_enabled(True)
+    item = cm.add_memory(
+        "internal evidence", "fact", source="internal", scope="project"
+    )
+
+    assert item["promoted"] is False
+    assert "internal evidence" not in ca.build_personal_memory_context()
+
+    promoted = cm.promote_memory(item["id"])
+    assert promoted is not None and promoted["promoted"] is True
+    assert "internal evidence" in ca.build_personal_memory_context()
+
+
+def test_memory_admission_rejects_duplicates_and_short_text(tmp_path):
+    cm.PROFILE_FILE = tmp_path / "memory" / "profile.json"
+    cm.set_memory_enabled(True)
+    cm.add_memory("likes tea", "preference")
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        cm.add_memory("likes tea", "preference")
+    with pytest.raises(ValueError, match="too short"):
+        cm.add_memory("x", "general")
 
 
 def test_memory_list_uses_real_newlines(tmp_path):

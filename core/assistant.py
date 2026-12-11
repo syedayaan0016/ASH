@@ -19,6 +19,7 @@ from core.memory import (
     list_memories,
     delete_memory,
     update_memory,
+    promote_memory,
 )
 from core.context import (
     conversation_context_instruction,
@@ -206,7 +207,13 @@ def build_personal_memory_context():
     if not profile["enabled"] or not profile["items"]:
         return ""
 
-    entries = profile["items"][-20:]
+    # Internal/derived evidence is fail-closed: only explicit user memories
+    # and promoted items may enter the prompt.
+    entries = [
+        item for item in profile["items"]
+        if item.get("source", "user") == "user"
+        or item.get("promoted", False) is True
+    ][-20:]
 
     lines = [
         "USER-APPROVED PERSONAL MEMORY:",
@@ -410,6 +417,15 @@ def handle_memory_command(command):
             return (
                 "Memory updated."
                 if update_memory(parts[2], parts[3])
+                else "Memory ID not found."
+            )
+
+        if action == "promote":
+            if len(parts) != 3:
+                return "Usage: /memory promote <ID>"
+            return (
+                "Memory promoted."
+                if promote_memory(parts[2])
                 else "Memory ID not found."
             )
 

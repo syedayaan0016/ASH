@@ -108,6 +108,7 @@ def add_task(title, description="", path=TASK_FILE):
             "title": title.strip(),
             "description": description.strip(),
             "status": "pending",
+            "desired_status": "pending",
             "created_at": now(),
             "updated_at": now(),
         }
@@ -132,6 +133,7 @@ def update_task(task_id, status, path=TASK_FILE, proposal_path=None,
         for task in tasks:
             if task.get("id") == task_id:
                 task["status"] = status
+                task["desired_status"] = status
                 if proposal_path is not None:
                     task["proposal_path"] = proposal_path
                 if active_job_id is not None:
@@ -212,6 +214,7 @@ def claim_task(task_id, path=TASK_FILE):
                 return None
 
             task["status"] = "in_progress"
+            task["desired_status"] = "in_progress"
             task["updated_at"] = now()
             _save_tasks_unlocked(tasks, path)
             return task
@@ -311,3 +314,25 @@ def recover_stale_tasks(max_age_seconds=3600, path=TASK_FILE):
 cleanup_stale_tasks = recover_stale_tasks
 reset_stale_tasks = recover_stale_tasks
 release_stale_tasks = recover_stale_tasks
+
+
+def desired_status_report(path=TASK_FILE):
+    """Read-only list of tasks whose actual and desired statuses diverge.
+
+    Legacy records without ``desired_status`` are treated as converged so old
+    data never produces false divergences. This function never mutates state.
+    """
+    path = Path(path)
+    with _task_file_lock(path):
+        tasks = _load_tasks_unlocked(path)
+    divergences = []
+    for task in tasks:
+        actual = task.get("status")
+        desired = task.get("desired_status", actual)
+        if actual != desired:
+            divergences.append({
+                "id": task.get("id"),
+                "actual": actual,
+                "desired": desired,
+            })
+    return divergences

@@ -11,7 +11,9 @@ PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from automation.approval import apply_approved_proposal
 from automation.background_dev import (
+    desired_status_report as job_divergences,
     get_job,
     list_jobs,
     list_workers,
@@ -20,7 +22,10 @@ from automation.background_dev import (
     start_development,
 )
 from automation.llm_providers import available_providers, provider_status
-from automation.task_manager import list_tasks
+from automation.task_manager import (
+    desired_status_report as task_divergences,
+    list_tasks,
+)
 
 
 def _print_job(job):
@@ -66,6 +71,11 @@ def main():
     state_parser.add_argument(
         "--json", action="store_true", help="Print machine-readable JSON"
     )
+
+    apply_parser = subparsers.add_parser(
+        "apply", help="Apply an approved proposal to its project target"
+    )
+    apply_parser.add_argument("proposal", help="Proposal path under automation/proposals/")
 
     recover_parser = subparsers.add_parser(
         "recover",
@@ -131,12 +141,21 @@ def main():
             "workers": list_workers(),
             "providers": provider_status(),
             "available_providers": available_providers(),
+            "divergences": {
+                "tasks": task_divergences(),
+                "jobs": job_divergences(),
+            },
         }
         if args.json:
             print(json.dumps(data, indent=2, default=str))
         else:
             print(f"Jobs: {len(data['jobs'])}  Tasks: {len(data['tasks'])}  Workers: {len(data['workers'])}")
             print("Available providers:", ", ".join(data["available_providers"]) or "(none)")
+        return
+
+    if args.command == "apply":
+        result = apply_approved_proposal(args.proposal)
+        print(json.dumps(result, indent=2))
         return
 
     if args.command == "recover":

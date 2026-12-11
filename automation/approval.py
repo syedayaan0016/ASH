@@ -1,6 +1,9 @@
 import json
 import os
+import shutil
 import tempfile
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from automation.safety import (
@@ -142,6 +145,82 @@ def decide_proposal(relative_path, decision, state_path=None):
     _save_state(target, state)
 
     return state[key]
+
+
+def _resolve_apply_target(proposal):
+    """Resolve the project file a proposal would write to, safely."""
+    relative = proposal.relative_to(PROPOSAL_ROOT)
+    if relative.suffix.lower() != ".py":
+        raise ValueError("Only Python proposals can be applied.")
+
+    current = PROJECT_ROOT
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Symlinks are not allowed in apply paths.")
+
+    target = (PROJECT_ROOT / relative).resolve()
+    try:
+        target.relative_to(PROJECT_ROOT.resolve())
+    except ValueError:
+        raise ValueError("Apply target is outside the project.")
+    if target.is_relative_to(PROPOSAL_ROOT.resolve()):
+        raise ValueError("Apply target cannot be inside the proposals directory.")
+    return target
+
+
+def apply_approved_proposal(relative_path, state_path=None):
+    """Apply an approved, syntax-checked proposal to its project target.
+
+    The existing target is copied to a timestamped ``.bak`` before an atomic
+    replace, so this never destroys prior work. The approval record is updated
+    with the applied timestamp and backup path.
+    """
+    proposal = _resolve_proposal(relative_path)
+    key = str(proposal.relative_to(PROJECT_ROOT))
+
+    target_state = _resolve_state_path(state_path)
+    state = _load_state(target_state)
+    record = state.get(key)
+    if not isinstance(record, dict) or record.get("decision") != "approved":
+        raise ValueError("Proposal is not approved.")
+    if not record.get("syntax_checked"):
+        raise ValueError("Proposal has not passed a syntax check.")
+
+    result = test_python_file(proposal)
+    if not result["passed"]:
+        raise ValueError(f"Proposal failed syntax check: {result['error']}")
+
+    target = _resolve_apply_target(proposal)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    backup_path = None
+    if target.exists():
+        backup_path = target.with_name(
+            f"{target.name}.{uuid.uuid4().hex[:8]}.bak"
+        )
+        shutil.copy2(target, backup_path)
+
+    temporary = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        temporary.write_text(proposal.read_text(encoding="utf-8"), encoding="utf-8")
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+    record["applied_at"] = datetime.now(timezone.utc).isoformat()
+    if backup_path is not None:
+        record["backup_path"] = str(backup_path)
+    state[key] = record
+    _save_state(target_state, state)
+
+    return {
+        "status": "applied",
+        "proposal": key,
+        "target": str(target.relative_to(PROJECT_ROOT)),
+        "backup": str(backup_path) if backup_path is not None else None,
+    }
 
 
 def review_proposals():

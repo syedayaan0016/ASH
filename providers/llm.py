@@ -105,6 +105,41 @@ def sanitize_error(exc):
     return text[:500]
 
 
+def _iter_balanced_json(text, opener, closer):
+    """Yield balanced chunks, ignoring delimiters inside JSON strings.
+
+    The previous fallback counted every ``{``/``}`` or ``[``/``]``, so a
+    value such as ``"}"`` ended the chunk early and valid JSON was rejected.
+    Escape sequences inside strings are respected as well.
+    """
+    in_string = False
+    escaped = False
+    start = None
+    depth = 0
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+            continue
+        if char == opener:
+            if start is None:
+                start = index
+                depth = 0
+            depth += 1
+        elif char == closer and start is not None:
+            depth -= 1
+            if depth == 0:
+                yield text[start:index + 1]
+                start = None
+
+
 def extract_json(text):
     """Extract a JSON object or array from an LLM response."""
     if not isinstance(text, str) or not text.strip():
@@ -128,24 +163,17 @@ def extract_json(text):
         except json.JSONDecodeError:
             pass
 
-    # Fall back to the first balanced JSON structure.
+    # Fall back to the first balanced JSON structure. Braces and brackets
+    # inside quoted strings are ignored by _iter_balanced_json.
+    candidates = []
     for opener, closer in (("{", "}"), ("[", "]")):
-        start = candidate.find(opener)
-        if start == -1:
+        for chunk in _iter_balanced_json(candidate, opener, closer):
+            candidates.append((candidate.find(chunk), chunk))
+    for _, chunk in sorted(candidates):
+        try:
+            return json.loads(chunk)
+        except json.JSONDecodeError:
             continue
-        depth = 0
-        for index in range(start, len(candidate)):
-            char = candidate[index]
-            if char == opener:
-                depth += 1
-            elif char == closer:
-                depth -= 1
-                if depth == 0:
-                    chunk = candidate[start:index + 1]
-                    try:
-                        return json.loads(chunk)
-                    except json.JSONDecodeError:
-                        break
 
     return None
 

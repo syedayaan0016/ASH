@@ -162,6 +162,23 @@ def test_heartbeat_during_long_step(monkeypatch):
     assert all(task_id == "task-1" for task_id in calls)
 
 
+def test_desired_status_report_detects_job_divergence(tmp_path):
+    job_file = tmp_path / "dev_jobs_divergence.json"
+    bd.JOB_FILE = job_file
+    bd._save_jobs({
+        "job-div": {
+            "id": "job-div",
+            "title": "t",
+            "status": "running",
+            "desired_status": "completed",
+        }
+    }, job_file=job_file)
+
+    assert bd.desired_status_report(job_file=job_file) == [{
+        "id": "job-div", "actual": "running", "desired": "completed"
+    }]
+
+
 def test_start_development_recovers_verified_dead_owner(tmp_path):
     """Verified-dead owner (PID reused / dead process identity) is recoverable."""
     job_file = tmp_path / "jobs_orphan.json"

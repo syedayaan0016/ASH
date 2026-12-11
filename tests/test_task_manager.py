@@ -11,6 +11,27 @@ if str(ROOT) not in sys.path:
 import automation.task_manager as tm
 
 
+def test_add_task_records_desired_status(tmp_path):
+    path = tmp_path / "tasks.json"
+    task = tm.add_task("t", "d", path=path)
+    assert task["desired_status"] == "pending"
+    assert task["status"] == "pending"
+
+
+def test_desired_status_report_detects_divergence(tmp_path):
+    path = tmp_path / "tasks.json"
+    task = tm.add_task("t", "d", path=path)
+    tasks = json.loads(path.read_text(encoding="utf-8"))
+    tasks[0]["status"] = "blocked"
+    path.write_text(json.dumps(tasks), encoding="utf-8")
+
+    report = tm.desired_status_report(path=path)
+
+    assert report == [{
+        "id": task["id"], "actual": "blocked", "desired": "pending"
+    }]
+
+
 def test_add_and_update(tmp_path):
     path = tmp_path / "tasks.json"
     task = tm.add_task("t", "d", path=path)

@@ -77,7 +77,7 @@ def isolated_runtime_state(tmp_path, monkeypatch):
     for name in (
         "load_tasks", "save_tasks", "add_task", "update_task", "list_tasks",
         "claim_task", "release_task", "is_task_running", "heartbeat_task",
-        "recover_stale_tasks",
+        "recover_stale_tasks", "desired_status_report",
     ):
         func = getattr(task_manager, name)
         if func.__defaults__:

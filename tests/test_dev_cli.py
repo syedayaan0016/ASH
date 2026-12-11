@@ -37,6 +37,19 @@ def test_recover_command_defaults_to_safe_recovery(monkeypatch):
     mocked.assert_called_once_with("job1", allow_unknown_owner=False, reason=None)
 
 
+def test_apply_command_forwards_proposal(monkeypatch, capsys):
+    with patch.object(
+        dev, "apply_approved_proposal", return_value={"status": "applied"}
+    ) as mocked:
+        monkeypatch.setattr(
+            sys, "argv", ["dev.py", "apply", "automation/proposals/x.py"]
+        )
+        dev.main()
+
+    mocked.assert_called_once_with("automation/proposals/x.py")
+    assert json.loads(capsys.readouterr().out)["status"] == "applied"
+
+
 def test_state_command_prints_machine_readable_json(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["dev.py", "state", "--json"])
     dev.main()
@@ -44,6 +57,7 @@ def test_state_command_prints_machine_readable_json(monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     for key in ("jobs", "tasks", "workers", "providers", "available_providers"):
         assert key in data
+    assert set(data["divergences"]) == {"tasks", "jobs"}
 
 
 def test_recover_command_reconciles_linked_task(tmp_path, monkeypatch, capsys):

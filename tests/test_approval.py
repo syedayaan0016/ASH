@@ -3,6 +3,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -33,6 +35,38 @@ def test_resolve_state_path_requires_state_dir(tmp_path):
         assert False
     except ValueError:
         pass
+
+
+def test_apply_approved_proposal_writes_target_and_backup(tmp_path):
+    proposals = tmp_path / "automation" / "proposals"
+    proposals.mkdir(parents=True)
+    proposal = proposals / "module.py"
+    proposal.write_text("VALUE = 2\n", encoding="utf-8")
+    target = tmp_path / "module.py"
+    target.write_text("VALUE = 1\n", encoding="utf-8")
+
+    ap.decide_proposal("automation/proposals/module.py", "approved")
+    result = ap.apply_approved_proposal("automation/proposals/module.py")
+
+    assert result["status"] == "applied"
+    assert target.read_text(encoding="utf-8") == "VALUE = 2\n"
+    backup = Path(result["backup"])
+    assert backup.exists()
+    assert backup.read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+def test_apply_rejected_proposal_does_not_write(tmp_path):
+    proposals = tmp_path / "automation" / "proposals"
+    proposals.mkdir(parents=True)
+    (proposals / "rejected.py").write_text("VALUE = 9\n", encoding="utf-8")
+    target = tmp_path / "rejected.py"
+    target.write_text("VALUE = 1\n", encoding="utf-8")
+
+    ap.decide_proposal("automation/proposals/rejected.py", "rejected")
+    with pytest.raises(ValueError, match="not approved"):
+        ap.apply_approved_proposal("automation/proposals/rejected.py")
+
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
 
 
 def test_review_proposals_empty(tmp_path, monkeypatch):

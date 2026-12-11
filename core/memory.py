@@ -3,6 +3,7 @@ import os
 import re
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
@@ -25,7 +26,11 @@ ALLOWED_CATEGORIES = {
 
 MAX_ITEMS = 200
 MAX_CONTENT_LENGTH = 1000
+MIN_CONTENT_LENGTH = 2
 ID_PATTERN = re.compile(r"^[a-f0-9]{8}$")
+ALLOWED_SOURCES = {"user", "internal"}
+ALLOWED_SCOPES = {"personal", "project", "session"}
+MEMORY_OPTIONAL_FIELDS = {"source", "scope", "promoted", "created_at"}
 
 
 @contextmanager
@@ -82,7 +87,9 @@ def validate_profile(profile):
         if not isinstance(item, dict):
             raise ValueError("Invalid memory entry.")
 
-        if set(item) != {"id", "category", "content"}:
+        keys = set(item)
+        required = {"id", "category", "content"}
+        if not required.issubset(keys) or not keys.issubset(required | MEMORY_OPTIONAL_FIELDS):
             raise ValueError("Invalid memory entry structure.")
 
         memory_id = item["id"]
@@ -114,6 +121,15 @@ def validate_profile(profile):
 
         if len(content) > MAX_CONTENT_LENGTH:
             raise ValueError("Memory content is too long.")
+
+        if "source" in item and item["source"] not in ALLOWED_SOURCES:
+            raise ValueError("Invalid memory source.")
+        if "scope" in item and item["scope"] not in ALLOWED_SCOPES:
+            raise ValueError("Invalid memory scope.")
+        if "promoted" in item and not isinstance(item["promoted"], bool):
+            raise ValueError("Invalid memory promotion flag.")
+        if "created_at" in item and not isinstance(item["created_at"], str):
+            raise ValueError("Invalid memory timestamp.")
 
     return True
 
@@ -182,37 +198,57 @@ def set_memory_enabled(enabled):
     return enabled
 
 
-def add_memory(content, category="general"):
+def add_memory(
+    content,
+    category="general",
+    *,
+    source="user",
+    scope="personal",
+    promoted=None,
+):
+    """Admit a new memory under an explicit write policy.
+
+    User-supplied memories are injectable by default. Internal evidence is
+    stored but not injectable until it is explicitly promoted, matching a
+    fail-closed admission policy for derived/agent-written material.
+    """
     if not isinstance(content, str):
         raise ValueError("Memory content must be text.")
 
     content = content.strip()
 
-    if not content:
-        raise ValueError("Memory content cannot be empty.")
-
+    if len(content) < MIN_CONTENT_LENGTH:
+        raise ValueError("Memory content is too short.")
     if len(content) > MAX_CONTENT_LENGTH:
         raise ValueError("Memory content is too long.")
 
     if not isinstance(category, str):
         raise ValueError("Memory category must be text.")
-
     if category not in ALLOWED_CATEGORIES:
         raise ValueError("Unsupported memory category.")
+    if source not in ALLOWED_SOURCES:
+        raise ValueError("Unsupported memory source.")
+    if scope not in ALLOWED_SCOPES:
+        raise ValueError("Unsupported memory scope.")
 
     with _profile_lock():
         profile = _load_profile_unlocked()
 
         if not profile["enabled"]:
             raise PermissionError("Personal memory is disabled.")
-
         if len(profile["items"]) >= MAX_ITEMS:
             raise ValueError("Memory storage limit reached.")
+        if any(item.get("content") == content for item in profile["items"]):
+            raise ValueError("Duplicate memory content.")
 
         item = {
             "id": uuid.uuid4().hex[:8],
             "category": category,
-            "content": content
+            "content": content,
+            "source": source,
+            "scope": scope,
+            "promoted": (source == "user") if promoted is None else bool(promoted),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         profile["items"].append(item)
@@ -276,4 +312,19 @@ def update_memory(memory_id, content):
                 _save_profile_unlocked(profile)
                 return item
 
+    return None
+
+
+def promote_memory(memory_id):
+    """Explicitly promote internal evidence so it may enter assistant context."""
+    if not isinstance(memory_id, str) or not ID_PATTERN.fullmatch(memory_id):
+        raise ValueError("Invalid memory ID.")
+
+    with _profile_lock():
+        profile = _load_profile_unlocked()
+        for item in profile["items"]:
+            if item["id"] == memory_id:
+                item["promoted"] = True
+                _save_profile_unlocked(profile)
+                return item
     return None

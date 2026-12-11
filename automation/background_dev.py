@@ -553,6 +553,22 @@ def get_job(job_id, job_file=None):
     return _job(job_id, job_file)
 
 
+def desired_status_report(job_file=None):
+    """Read-only list of jobs whose actual and desired statuses diverge."""
+    jobs = _load_jobs(job_file)
+    divergences = []
+    for job_id, job in jobs.items():
+        actual = job.get("status")
+        desired = job.get("desired_status", actual)
+        if actual != desired:
+            divergences.append({
+                "id": job_id,
+                "actual": actual,
+                "desired": desired,
+            })
+    return divergences
+
+
 def _set_job(job_id, *, job_file=None, **fields):
     jf = _job_path(job_file)
     # Hold the cross-process file lock across the whole read-modify-write so
@@ -561,6 +577,8 @@ def _set_job(job_id, *, job_file=None, **fields):
         jobs = _load_jobs_unlocked(jf)
         job = jobs.setdefault(job_id, {})
         job.update(fields)
+        if "status" in fields:
+            job["desired_status"] = fields["status"]
         job["updated_at"] = _now()
         _save_jobs_unlocked(jobs, jf)
 
@@ -596,6 +614,7 @@ def run_development(task_title, task_description="", *, auto_approve=False,
         "description": task_description,
         "auto_approve": bool(auto_approve),
         "status": "running",
+        "desired_status": "running",
         "provider": provider,
         "steps": [],
         "started_at": _now(),
