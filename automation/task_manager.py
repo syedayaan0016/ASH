@@ -118,7 +118,9 @@ def add_task(title, description="", path=TASK_FILE):
         return task
 
 
-def update_task(task_id, status, path=TASK_FILE, proposal_path=None):
+def update_task(task_id, status, path=TASK_FILE, proposal_path=None,
+                active_job_id=None, active_owner_nonce=None,
+                recovery_reason=None, recovery_id=None):
     if status not in VALID_STATUSES:
         raise ValueError("Invalid task status.")
 
@@ -132,6 +134,14 @@ def update_task(task_id, status, path=TASK_FILE, proposal_path=None):
                 task["status"] = status
                 if proposal_path is not None:
                     task["proposal_path"] = proposal_path
+                if active_job_id is not None:
+                    task["active_job_id"] = active_job_id
+                if active_owner_nonce is not None:
+                    task["active_owner_nonce"] = active_owner_nonce
+                if recovery_reason is not None:
+                    task["recovery_reason"] = recovery_reason
+                if recovery_id is not None:
+                    task["recovery_id"] = recovery_id
                 task["updated_at"] = now()
                 _save_tasks_unlocked(tasks, path)
                 return task

@@ -550,8 +550,9 @@ class LLMRouter:
                 sanitized = sanitize_error(error)
                 errors.append(f"{name}: {sanitized}")
                 logger.warning("Provider %s failed: %s", name, sanitized)
-                cooldown = 300 if "rate limited" in str(error).lower() else 60
-                self._cooldown(name, cooldown)
+                cooldown = _cooldown_seconds_for(error)
+                if cooldown:
+                    self._cooldown(name, cooldown)
 
         raise ProviderError(
             "All providers failed.\n" + "\n".join(errors)
@@ -622,6 +623,24 @@ def classify_error(exc):
     if any(token in text for token in ("rate limited", "http", "network", "timeout", "provider", "429", "5")):
         return "provider"
     return "execution"
+
+
+def _cooldown_seconds_for(error):
+    """Return a cooldown window only for transient provider failures.
+
+    Permanent errors (missing keys, HTTP 4xx, malformed replies) must not park
+    a provider in cooldown: doing so hides configuration/request faults and
+    needlessly removes an otherwise usable provider from future fallbacks.
+    """
+    text = sanitize_error(error).lower()
+    if "rate limited" in text or "429" in text:
+        return 300
+    if any(token in text for token in (
+        "network error", "timeout", "timed out", "connection",
+        "server error", "http 5",
+    )):
+        return 60
+    return 0
 
 
 # Backward/alternate names.

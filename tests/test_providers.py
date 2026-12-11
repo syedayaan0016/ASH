@@ -100,3 +100,53 @@ def test_classify_error_execution():
 def test_classify_error_redacts_secret():
     result = pl.classify_error(Exception("token gsk_abc123 leaked"))
     assert result != "configuration" or "gsk_abc123" not in result
+
+
+def _router_with_failing_provider(monkeypatch, cooldown_file, failure):
+    monkeypatch.setattr(pl, "COOLDOWN_FILE", cooldown_file, raising=False)
+    failing = MagicMock(name="p1")
+    failing.is_available.return_value = True
+    failing.chat.side_effect = failure
+    fallback = MagicMock(name="p2")
+    fallback.is_available.return_value = True
+    fallback.chat.return_value = "ok"
+    router = pl.LLMRouter(priority=["p1", "p2"], providers=[failing, fallback])
+    router.providers = {"p1": failing, "p2": fallback}
+    return router, failing
+
+
+def test_permanent_provider_error_does_not_cooldown(monkeypatch, tmp_path):
+    router, failing = _router_with_failing_provider(
+        monkeypatch, tmp_path / "cd_permanent.json",
+        pl.ProviderError("HTTP 401: invalid api key"),
+    )
+    assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert router.cooldowns.get("p1", 0) <= router._now()
+
+    # Without a cooldown the provider is retried on the next request.
+    assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert failing.chat.call_count == 2
+
+
+def test_malformed_reply_does_not_cooldown(monkeypatch, tmp_path):
+    router, _ = _router_with_failing_provider(
+        monkeypatch, tmp_path / "cd_malformed.json",
+        pl.ProviderError("p1: no choices returned."),
+    )
+    assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert router.cooldowns.get("p1", 0) <= router._now()
+
+
+def test_transient_provider_errors_do_cooldown(monkeypatch, tmp_path):
+    cases = (
+        ("cd_rate.json", "rate limited (HTTP 429).", 300),
+        ("cd_network.json", "network error: unreachable", 60),
+        ("cd_server.json", "server error (HTTP 500).", 60),
+    )
+    for filename, message, expected in cases:
+        router, _ = _router_with_failing_provider(
+            monkeypatch, tmp_path / filename, pl.ProviderError(message),
+        )
+        assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
+        remaining = router.cooldowns["p1"] - router._now()
+        assert expected - 2 <= remaining <= expected

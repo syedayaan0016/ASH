@@ -1,4 +1,5 @@
 """Tests for automation.background_dev orchestration."""
+import os
 import sys
 import threading
 import time
@@ -73,7 +74,9 @@ def test_start_development_reuses_running_job(tmp_path):
                                 second = bd.start_development("duplicate-title", "desc")
                                 assert first == second
                                 release.set()
-                                time.sleep(0.5)
+                                # Wait for the background worker to finish before
+                                # restoring or replacing shared test state.
+                                assert bd.shutdown_workers(timeout_seconds=5) == 0
 
 
 def test_start_development_allows_new_job_after_completion(tmp_path):
@@ -88,6 +91,7 @@ def test_start_development_allows_new_job_after_completion(tmp_path):
                 first_job = bd.run_development("completed-title", "desc")
                 second_id = bd.start_development("completed-title", "desc")
                 assert second_id != first_job["id"]
+                assert bd.shutdown_workers(timeout_seconds=5) == 0
 
 
 def test_concurrent_job_updates_no_corruption(tmp_path):
@@ -107,6 +111,46 @@ def test_concurrent_job_updates_no_corruption(tmp_path):
     assert all(job["status"] == "done" for job in jobs.values())
 
 
+def test_empty_plan_keeps_task_and_job_consistent(tmp_path):
+    job_file = tmp_path / "empty_plan.json"
+    bd.JOB_FILE = job_file
+    updates = []
+
+    def record_update(task_id, status, **kwargs):
+        updates.append((task_id, status))
+        return {"id": task_id}
+
+    with patch("automation.background_dev.plan_task", return_value=[]):
+        with patch("automation.background_dev.add_task", return_value={"id": "empty-task"}):
+            with patch("automation.background_dev.update_task", side_effect=record_update):
+                job = bd.run_development("empty-plan", "desc", job_file=job_file)
+
+    assert job["status"] == "completed"
+    assert job["steps"] == []
+    assert ("empty-task", "in_progress") in updates
+    assert ("empty-task", "completed") in updates
+    assert ("empty-task", "blocked") not in updates
+
+
+def test_invalid_plan_marks_job_failed_and_task_blocked(tmp_path):
+    job_file = tmp_path / "invalid_plan.json"
+    bd.JOB_FILE = job_file
+    updates = []
+
+    def record_update(task_id, status, **kwargs):
+        updates.append((task_id, status))
+        return {"id": task_id}
+
+    with patch("automation.background_dev.plan_task", return_value=None):
+        with patch("automation.background_dev.add_task", return_value={"id": "bad-task"}):
+            with patch("automation.background_dev.update_task", side_effect=record_update):
+                job = bd.run_development("invalid-plan", "desc", job_file=job_file)
+
+    assert job["status"] == "failed"
+    assert ("bad-task", "blocked") in updates
+    assert ("bad-task", "completed") not in updates
+
+
 def test_heartbeat_during_long_step(monkeypatch):
     calls = []
     monkeypatch.setattr(bd, "heartbeat_task", lambda task_id: calls.append(task_id))
@@ -116,3 +160,137 @@ def test_heartbeat_during_long_step(monkeypatch):
 
     assert len(calls) >= 2
     assert all(task_id == "task-1" for task_id in calls)
+
+
+def test_start_development_recovers_verified_dead_owner(tmp_path):
+    """Verified-dead owner (PID reused / dead process identity) is recoverable."""
+    job_file = tmp_path / "jobs_orphan.json"
+    bd.JOB_FILE = job_file
+
+    stale_id = "deadbeef"
+    bd._save_jobs({
+        stale_id: {
+            "id": stale_id,
+            "title": "orphan-title",
+            "description": "desc",
+            "status": "running",
+            "started_at": "2000-01-01T00:00:00+00:00",
+            "updated_at": "2000-01-01T00:00:00+00:00",
+            "owner": {
+                "pid": 99999999,
+                "proc_start": "1",
+                "nonce": "oldnonce",
+            },
+        }
+    }, job_file=job_file)
+
+    with patch("automation.background_dev.plan_task", return_value=[]):
+        with patch("automation.background_dev.add_task", return_value={"id": "t-orphan"}):
+            with patch("automation.background_dev.update_task", return_value={"id": "t-orphan"}):
+                new_id = bd.start_development("orphan-title", "desc", job_file=job_file)
+                assert new_id != stale_id
+                assert bd.shutdown_workers(timeout_seconds=5) == 0
+
+    jobs = bd._load_jobs(job_file)
+    assert jobs[stale_id]["status"] == "failed"
+    assert "orphaned" in jobs[stale_id].get("error", "")
+    assert "owner process identity verified dead" in jobs[stale_id]["recovery"]["reason"]
+    assert jobs[stale_id]["recovery"]["state"] == "completed"
+    assert jobs[new_id]["title"] == "orphan-title"
+    assert jobs[new_id]["owner"]["pid"] == os.getpid()
+    assert jobs[new_id]["owner"]["nonce"]
+
+
+def test_start_development_rejects_legacy_unknown_owner(tmp_path):
+    """Legacy/unknown ownership must not be auto-recovered by timestamp alone."""
+    job_file = tmp_path / "jobs_legacy.json"
+    bd.JOB_FILE = job_file
+
+    stale_id = "legacy1"
+    bd._save_jobs({
+        stale_id: {
+            "id": stale_id,
+            "title": "legacy-title",
+            "description": "desc",
+            "status": "running",
+            "started_at": "2000-01-01T00:00:00+00:00",
+            "updated_at": "2000-01-01T00:00:00+00:00",
+            # no owner metadata (legacy)
+        }
+    }, job_file=job_file)
+
+    try:
+        bd.start_development("legacy-title", "desc", job_file=job_file)
+        assert False, "expected RuntimeError"
+    except RuntimeError as e:
+        assert "unknown ownership" in str(e)
+
+    jobs = bd._load_jobs(job_file)
+    assert jobs[stale_id]["status"] == "running"  # unchanged
+
+
+def test_recover_orphaned_job_requires_exact_task_linkage(tmp_path):
+    job_file = tmp_path / "jobs_recover.json"
+    task_file = tmp_path / "tasks.json"
+    bd.JOB_FILE = job_file
+
+    job_id = "job1"
+    owner = {"pid": 99999999, "proc_start": "1", "nonce": "nonce1"}
+    bd._save_jobs({
+        job_id: {
+            "id": job_id,
+            "title": "t",
+            "status": "running",
+            "task_id": "task1",
+            "owner": owner,
+            "started_at": "2000-01-01T00:00:00+00:00",
+            "updated_at": "2000-01-01T00:00:00+00:00",
+        }
+    }, job_file=job_file)
+    task_file.write_text(__import__("json").dumps([{
+        "id": "task1", "status": "in_progress", "active_job_id": "other-job", "active_owner_nonce": "nonce1",
+        "created_at": "2000-01-01T00:00:00+00:00", "updated_at": "2000-01-01T00:00:00+00:00"
+    }]), encoding="utf-8")
+
+    result = bd.recover_orphaned_job(job_id, job_file=job_file, task_path=task_file)
+    assert result["status"] == "recovered"
+    assert result["task"]["status"] == "skipped_linkage_mismatch"
+    tasks = __import__("json").loads(task_file.read_text(encoding="utf-8"))
+    assert tasks[0]["status"] == "in_progress"  # not mutated
+
+
+def test_recover_orphaned_job_reconciles_exact_linkage_and_is_idempotent(tmp_path):
+    job_file = tmp_path / "jobs_recover2.json"
+    task_file = tmp_path / "tasks.json"
+    bd.JOB_FILE = job_file
+
+    job_id = "job2"
+    owner = {"pid": 99999999, "proc_start": "1", "nonce": "nonce2"}
+    bd._save_jobs({
+        job_id: {
+            "id": job_id,
+            "title": "t",
+            "status": "running",
+            "task_id": "task2",
+            "owner": owner,
+            "started_at": "2000-01-01T00:00:00+00:00",
+            "updated_at": "2000-01-01T00:00:00+00:00",
+        }
+    }, job_file=job_file)
+    task_file.write_text(__import__("json").dumps([{
+        "id": "task2", "status": "in_progress", "active_job_id": "job2", "active_owner_nonce": "nonce2",
+        "created_at": "2000-01-01T00:00:00+00:00", "updated_at": "2000-01-01T00:00:00+00:00"
+    }]), encoding="utf-8")
+
+    result = bd.recover_orphaned_job(job_id, job_file=job_file, task_path=task_file)
+    assert result["status"] == "recovered"
+    assert result["task"]["status"] == "reconciled"
+    tasks = __import__("json").loads(task_file.read_text(encoding="utf-8"))
+    assert tasks[0]["status"] == "blocked"
+    assert tasks[0]["active_job_id"] == "job2"
+    assert "owner process identity verified dead" in tasks[0]["recovery_reason"]
+    assert tasks[0]["recovery_id"]
+
+    # idempotent
+    result2 = bd.recover_orphaned_job(job_id, job_file=job_file, task_path=task_file)
+    assert result2["status"] in ("already_recovered", "not_orphan_candidate")

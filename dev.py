@@ -14,6 +14,7 @@ if PROJECT_ROOT not in sys.path:
 from automation.background_dev import (
     get_job,
     list_jobs,
+    recover_orphaned_job,
     run_development,
     start_development,
 )
@@ -57,6 +58,20 @@ def main():
     subparsers.add_parser("jobs", help="List all jobs")
     subparsers.add_parser("providers", help="Show provider availability")
 
+    recover_parser = subparsers.add_parser(
+        "recover",
+        help="Recover an orphaned job and reconcile its linked task",
+    )
+    recover_parser.add_argument("job_id", help="Job id to recover")
+    recover_parser.add_argument(
+        "--allow-unknown-owner",
+        action="store_true",
+        help="Explicitly allow recovery when ownership cannot be proven dead",
+    )
+    recover_parser.add_argument(
+        "--reason", default=None, help="Reason recorded in the recovery result",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -98,6 +113,15 @@ def main():
     if args.command == "providers":
         print("Available:", ", ".join(available_providers()) or "(none)")
         print(json.dumps(provider_status(), indent=2))
+        return
+
+    if args.command == "recover":
+        result = recover_orphaned_job(
+            args.job_id,
+            allow_unknown_owner=args.allow_unknown_owner,
+            reason=args.reason,
+        )
+        print(json.dumps(result, indent=2))
         return
 
     parser.print_help()
