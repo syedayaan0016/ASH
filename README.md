@@ -23,9 +23,9 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Tasks:** `automation/task_manager.py` — file-locked state, atomic claim, heartbeat, stale-task recovery, desired-vs-actual status reporting.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
-- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** UI with Thought Trace, Memory Garden and Provider Pulse (loopback only, no external assets).
+- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with Thought Trace, Memory Garden and Provider Pulse; install it via Add to Home Screen (loopback only, no external assets).
 - **Developer CLI:** `dev.py run|status|jobs|providers|state|apply|recover|demo`.
-- **Tests:** `python -m pytest -q` — 214 passing, 1 known warning.
+- **Tests:** `python -m pytest -q` — 215 passing, 1 known warning.
 
 ## Quick start
 

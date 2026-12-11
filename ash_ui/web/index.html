@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ASH · Liquid Glass</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#07091B">
 <style>
   :root {
     --bg: #05060c;
@@ -206,7 +208,7 @@
         <div id="memoryItems" style="margin-top:10px"></div>
       </div>
 
-      <div class="note">Loopback only · no cloud required for the interface · API keys stay on this device.</div>
+      <div class="note">Loopback only · no cloud required for the interface · API keys stay on this device.<br>Install: browser menu → Add to Home Screen.</div>
       <button id="themeToggle" class="ghost">Switch to light glass</button>
     </aside>
 
@@ -420,6 +422,10 @@
     const light = document.body.classList.toggle('light');
     $('themeToggle').textContent = light ? 'Switch to dark glass' : 'Switch to light glass';
   });
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
 
   refresh();
 </script>

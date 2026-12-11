@@ -77,6 +77,20 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send(200, index_html(), "text/html; charset=utf-8")
+        elif path == "/manifest.webmanifest":
+            self._send(
+                200,
+                (WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"),
+                "application/manifest+json; charset=utf-8",
+            )
+        elif path == "/sw.js":
+            self._send(
+                200,
+                (WEB_DIR / "sw.js").read_text(encoding="utf-8"),
+                "application/javascript; charset=utf-8",
+            )
+        elif path in ("/icon-192.png", "/icon-512.png"):
+            self._send(200, (WEB_DIR / path.lstrip("/")).read_bytes(), "image/png")
         elif path == "/api/status":
             self._json(200, status_payload())
         elif path == "/api/trace":

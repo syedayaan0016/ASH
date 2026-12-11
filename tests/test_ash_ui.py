@@ -29,8 +29,19 @@ def test_index_is_self_contained_liquid_glass():
     assert "Thought trace" in html
     assert "Memory garden" in html
     assert "backdrop-filter" in html
+    assert "manifest.webmanifest" in html
+    assert "serviceWorker" in html
     assert "http://" not in html
     assert "https://" not in html
+
+
+def test_pwa_manifest_and_icons_exist():
+    manifest = json.loads((server.WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    assert {icon["sizes"] for icon in manifest["icons"]} == {"192x192", "512x512"}
+    assert (server.WEB_DIR / "icon-192.png").stat().st_size > 1000
+    assert (server.WEB_DIR / "icon-512.png").stat().st_size > 1000
 
 
 def test_server_serves_status_chat_trace_and_index(monkeypatch):
@@ -48,6 +59,27 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         response = conn.getresponse()
         status = json.loads(response.read())
         assert status["version"] == __version__
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/manifest.webmanifest")
+        response = conn.getresponse()
+        manifest = json.loads(response.read())
+        assert manifest["short_name"] == "ASH"
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/sw.js")
+        response = conn.getresponse()
+        assert "ash-beta-shell" in response.read().decode("utf-8")
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/icon-192.png")
+        response = conn.getresponse()
+        assert response.getheader("Content-Type") == "image/png"
+        assert len(response.read()) > 1000
         conn.close()
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)

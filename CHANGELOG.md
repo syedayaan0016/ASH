@@ -8,7 +8,8 @@
 - Endpoints: `/api/status`, `/api/chat`, `/api/memory`, `GET /`.
 - Version bumped to 0.9.0 in `core` and `pyproject.toml`.
 - Beta polish: Thought Trace, Memory Garden, Provider Pulse and a "why ASH" strip.
-- Tests: 214 passed, 1 known warning; live HTTP smoke test passed.
+- Installable PWA: manifest, service worker, offline shell and generated icons.
+- Tests: 215 passed, 1 known warning; live PWA HTTP smoke test passed.
 
 ## 0.4.0 foundation — 2026-12-11
 
