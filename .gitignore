@@ -35,3 +35,10 @@ archive/
 
 # Graphify knowledge graph output
 graphify-out/
+
+# Android native shell build output (source lives in android/)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.log

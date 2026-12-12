@@ -387,7 +387,10 @@
       });
       addMessage('ash', result.reply || 'No response.');
       setOrb('responding', 'ASH responded');
-      if (window.ashVoiceMode && 'speechSynthesis' in window) {
+      const nativeBridge = window.ASHNative;
+      if (window.ashVoiceMode && nativeBridge && typeof nativeBridge.speak === 'function') {
+        try { nativeBridge.speak(result.reply || ''); } finally { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); }
+      } else if (window.ashVoiceMode && 'speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(result.reply || '');
         utterance.onend = () => { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); };
         speechSynthesis.speak(utterance);
@@ -410,6 +413,13 @@
   $('refresh').addEventListener('click', refresh);
   document.querySelectorAll('.nav button').forEach((button) => button.addEventListener('click', () => showScreen(button.dataset.screen)));
   $('voice').addEventListener('click', () => {
+    const nativeBridge = window.ASHNative;
+    if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {
+      window.ashVoiceMode = true; setOrb('listening', 'Listening…'); $('voice').disabled = true;
+      const ok = nativeBridge.startVoiceInput();
+      if (!ok) { $('voice').disabled = false; window.ashVoiceMode = false; setOrb('error', 'Voice input unavailable'); addMessage('ash', 'Voice input is unavailable. Check microphone permission or type a message.'); }
+      return;
+    }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) { addMessage('ash', 'Voice input is not supported by this browser. You can still type a message.'); return; }
     const recognition = new Recognition(); recognition.lang = navigator.language || 'en-US'; recognition.interimResults = false;
@@ -419,6 +429,16 @@
     recognition.onend = () => { $('voice').disabled = false; if (!$('composer').classList.contains('busy')) setOrb('idle', 'ASH is ready'); };
     try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); }
   });
+  // Called from the Android shell (ASHNative) with speech-recognition results.
+  window.ashNativeVoiceResult = (text, isFinal) => {
+    if (typeof text !== 'string' || !text.trim()) return;
+    $('input').value = text;
+    if (isFinal) {
+      $('voice').disabled = false;
+      setOrb('idle', 'ASH is ready');
+      $('composer').requestSubmit();
+    }
+  };
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });
