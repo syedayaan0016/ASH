@@ -36,8 +36,10 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((response) => {
           if (!response.ok) return response;
+          // Serve the fresh response even when the cache write fails.
           return caches.open(CACHE)
             .then((cache) => cache.put(event.request, response.clone()))
+            .catch(() => undefined)
             .then(() => response);
         })
         .catch(() => caches.match(event.request))
