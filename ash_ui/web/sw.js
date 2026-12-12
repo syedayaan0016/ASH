@@ -1,4 +1,4 @@
-const CACHE = 'ash-beta-shell-v2';
+const CACHE = 'ash-beta-shell-v4';
 const SHELL = [
   '/',
   '/app.js',
@@ -31,13 +31,28 @@ self.addEventListener('fetch', (event) => {
   // Live data must never be served from a stale cache.
   if (url.pathname.startsWith('/api/')) return;
 
+  if (url.pathname === '/app.js') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (!response.ok) return response;
+          return caches.open(CACHE)
+            .then((cache) => cache.put(event.request, response.clone()))
+            .then(() => response);
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('/', copy));
-          return response;
+          if (!response.ok) return response;
+          return caches.open(CACHE)
+            .then((cache) => cache.put('/', response.clone()))
+            .then(() => response);
         })
         .catch(() => caches.match('/'))
     );

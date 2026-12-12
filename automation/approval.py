@@ -241,3 +241,16 @@ def review_proposals():
         })
 
     return results
+
+
+def read_proposal(relative_path, max_chars=20000):
+    """Read bounded proposal source after applying the same path/symlink checks."""
+    if not isinstance(max_chars, int) or max_chars < 1:
+        raise ValueError("Maximum proposal size must be positive.")
+    proposal = _resolve_proposal(relative_path)
+    with proposal.open("r", encoding="utf-8") as source:
+        content = source.read(max_chars + 1)
+    truncated = len(content) > max_chars
+    if truncated:
+        content = content[:max_chars]
+    return {"file": str(proposal.relative_to(PROJECT_ROOT)), "content": content, "truncated": truncated}

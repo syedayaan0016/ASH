@@ -66,8 +66,8 @@
     border: 1px solid var(--stroke);
     border-radius: 28px;
     box-shadow: var(--shadow);
-    backdrop-filter: blur(26px) saturate(160%);
-    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(135%);
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
   }
   .sidebar { padding: 24px; display: flex; flex-direction: column; gap: 20px; overflow: auto; }
   .brand { display: flex; align-items: center; gap: 12px; }
@@ -153,13 +153,49 @@
   .pulse { margin-bottom: 7px; font-size: 10px; }
   .pulse-track { height: 4px; border-radius: 999px; background: var(--glass-strong); margin-top: 4px; overflow: hidden; }
   .pulse-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+  .nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .nav button { text-align: left; background: transparent; font-size: 12px; padding: 10px 12px; }
+  .nav button[aria-current="page"] { border-color: var(--accent); background: var(--glass-strong); }
+  .workspace { padding: 22px; overflow: auto; min-height: 0; }
+  .chat[hidden], .workspace[hidden] { display: none; }
+  .workspace h2 { margin: 0 0 8px; font-size: 19px; }
+  .workspace p { color: var(--muted); font-size: 13px; }
+  .data-list { display: grid; gap: 10px; margin-top: 16px; }
+  .data-card { padding: 14px; border: 1px solid var(--stroke); border-radius: 18px; background: var(--glass); }
+  .data-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .data-card pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: inherit; font-size: 12px; line-height: 1.5; }
+  .orb-wrap { display: flex; align-items: center; gap: 13px; padding: 11px 20px; }
+  .orb { width: 42px; height: 42px; flex: none; border-radius: 50%; border: 1px solid rgba(138,180,255,.65); background: radial-gradient(circle at 35% 30%, #d9f8ff 0, #50c8ff 12%, #4650c8 40%, #10152f 74%); box-shadow: 0 0 24px rgba(68,168,255,.38), inset 0 0 12px rgba(255,255,255,.4); animation: breathe 4s ease-in-out infinite; }
+  .orb[data-state="processing"], .orb[data-state="responding"] { animation-duration: .8s; box-shadow: 0 0 32px rgba(85,205,255,.7), inset 0 0 14px rgba(255,255,255,.6); }
+  .orb[data-state="listening"] { background: radial-gradient(circle, #e4ffff 0, #31e7dc 22%, #155a76 64%, #091527); animation-duration: .55s; }
+  .orb[data-state="offline"], .orb[data-state="error"] { filter: grayscale(.7); box-shadow: 0 0 16px rgba(255,140,150,.3); }
+  @keyframes breathe { 50% { transform: scale(1.07); } }
+  .orb-label { font-size: 12px; color: var(--muted); }
+  .voice-button { min-width: 44px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
   @media (max-width: 860px) {
-    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 12px; }
-    .sidebar { flex-direction: row; flex-wrap: wrap; gap: 12px; padding: 16px; overflow: visible; }
-    .sidebar > * { flex: 1 1 140px; }
-    .sidebar .note, .sidebar .memory-form, .why { display: none; }
-    .bubble { max-width: 86%; }
+    .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: 8px; gap: 8px; }
+    .sidebar { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 6px; padding: 8px; overflow: hidden; border-radius: 20px; }
+    .sidebar > * { flex: none; }
+    .sidebar > div:not(.brand), .sidebar .note, #themeToggle { display: none; }
+    .brand { gap: 6px; }
+    .brand svg { width: 30px; height: 30px; }
+    .brand h1 { font-size: 17px; letter-spacing: 1px; }
+    .brand small { display: none; }
+    .nav { flex: 1; display: flex; justify-content: flex-end; gap: 2px; }
+    .nav button { width: 42px; min-width: 0; padding: 9px 4px; text-align: center; font-size: 18px; }
+    .nav button span { display: none; }
+    .chat, .workspace { flex: 1; min-height: 0; width: 100%; border-radius: 22px; }
+    .chat-header { padding: 12px 14px; }
+    .glass { backdrop-filter: blur(12px) saturate(125%); -webkit-backdrop-filter: blur(12px) saturate(125%); }
+    .why { display: none; }
+    .orb-wrap { padding: 6px 14px; }
+    .messages { padding: 14px; }
+    .composer { gap: 6px; padding: 10px; }
+    .composer input { min-width: 0; }
+    .composer button[type="submit"] { min-width: 58px; }
+    .bubble { max-width: 92%; }
   }
 </style>
 </head>
@@ -180,6 +216,15 @@
           <small>AUTONOMOUS SMART HELPER · v0.9</small>
         </div>
       </div>
+
+      <nav class="nav" aria-label="ASH navigation">
+        <button data-screen="chat" aria-label="Home and chat" aria-current="page">⌂ <span>Home / Chat</span></button>
+        <button data-screen="memory" aria-label="Memory">◉ <span>Memory</span></button>
+        <button data-screen="agents" aria-label="Agents">✧ <span>Agents</span></button>
+        <button data-screen="automation" aria-label="Automation">↻ <span>Automation</span></button>
+        <button data-screen="tasks" aria-label="Tasks">▤ <span>Tasks</span></button>
+        <button data-screen="settings" aria-label="Settings">⚙ <span>Settings</span></button>
+      </nav>
 
       <div>
         <div class="section-title">System</div>
@@ -222,13 +267,26 @@
         <div class="diff-card"><b>MEMORY YOU OWN</b><span>Promote, update or delete anything you teach ASH.</span></div>
         <div class="diff-card"><b>TRACEABLE</b><span>See what shaped a reply — no black box.</span></div>
       </div>
+      <div class="orb-wrap" aria-live="polite">
+        <div class="orb" id="assistantOrb" data-state="idle" role="img" aria-label="ASH idle"></div>
+        <span class="orb-label" id="orbStatus">ASH is ready</span>
+        <span class="orb-label" id="networkStatus">Checking connection…</span>
+        <span class="orb-label" id="memoryStatus">Memory status unknown</span>
+      </div>
       <div class="messages" id="messages">
         <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
       </div>
       <form class="composer" id="composer">
+        <button type="button" id="voice" class="voice-button" aria-label="Start voice input">🎙</button>
         <input id="input" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
         <button type="submit" id="send">Send</button>
       </form>
+    </main>
+
+    <main class="glass workspace" id="workspace" hidden aria-live="polite">
+      <h2 id="workspaceTitle">Workspace</h2>
+      <p id="workspaceHelp"></p>
+      <div class="data-list" id="workspaceData"></div>
     </main>
   </div>
 

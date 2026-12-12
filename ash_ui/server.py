@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 import dev
+from automation.approval import decide_proposal, read_proposal, review_proposals
+from automation.task_manager import add_task
 from core import __version__
 from core.assistant import LAST_CONTEXT, chat, handle_memory_command
-from core.memory import list_memories
+from core.memory import list_memories, load_profile
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_BODY = 16_000
@@ -84,7 +86,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _origin_allowed(self) -> bool:
         origin = self.headers.get("Origin")
-        return origin is None or _hostname(origin) in ALLOWED_HOSTS
+        if origin is None:
+            return True
+        try:
+            parsed_origin = urlsplit(origin)
+            parsed_host = urlsplit("//" + self.headers.get("Host", ""))
+            origin_port = parsed_origin.port or (443 if parsed_origin.scheme == "https" else 80)
+            host_port = parsed_host.port or 80
+        except ValueError:
+            return False
+        return (
+            parsed_origin.scheme == "http"
+            and parsed_origin.hostname in ALLOWED_HOSTS
+            and parsed_origin.hostname == parsed_host.hostname
+            and origin_port == host_port
+        )
 
     def _reject_cross_site(self) -> bool:
         """Return True (and answer 403/415) when the request must not be handled."""
@@ -95,6 +111,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code: int, payload: dict):
         self._send(code, json.dumps(payload), "application/json; charset=utf-8")
+
+    def _collection(self, key: str, loader, empty):
+        """Answer with live backend data, or an empty list plus a warning."""
+        try:
+            self._json(200, {key: loader()})
+        except (OSError, ValueError) as error:
+            self._json(200, {key: empty, "warning": str(error)})
 
     def _read_json(self):
         try:
@@ -141,9 +164,26 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, dict(LAST_CONTEXT))
         elif path == "/api/memory":
             try:
-                self._json(200, {"items": list_memories()})
+                self._json(200, {
+                    "items": list_memories(),
+                    "enabled": bool(load_profile().get("enabled", False)),
+                })
             except (OSError, ValueError) as error:
                 self._json(200, {"items": [], "warning": str(error)})
+        elif path == "/api/workers":
+            self._collection("workers", dev.list_workers, {})
+        elif path == "/api/tasks":
+            self._collection("tasks", dev.list_tasks, [])
+        elif path == "/api/jobs":
+            self._collection("jobs", dev.list_jobs, [])
+        elif path == "/api/proposals":
+            self._collection("proposals", review_proposals, [])
+        elif path == "/api/proposals/content":
+            file = parse_qs(urlsplit(self.path).query).get("file", [""])[0]
+            try:
+                self._json(200, read_proposal(file))
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
         else:
             self._json(404, {"error": "not found"})
 
@@ -189,6 +229,36 @@ class Handler(BaseHTTPRequestHandler):
                 reply = f"Memory error: {error}"
                 items = []
             self._json(200, {"reply": reply, "items": items})
+            return
+
+        if path == "/api/proposals/decide":
+            file = payload.get("file")
+            decision = payload.get("decision")
+            if not isinstance(file, str) or decision not in {"approved", "rejected"}:
+                self._json(400, {"error": "file and decision (approved/rejected) are required"})
+                return
+            try:
+                record = decide_proposal(file, decision)
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, {"decision": record})
+            return
+
+        if path == "/api/tasks":
+            title = payload.get("title")
+            description = payload.get("description", "")
+            if (not isinstance(title, str) or not title.strip()
+                    or len(title) > 200 or not isinstance(description, str)
+                    or len(description) > 4000):
+                self._json(400, {"error": "A title (up to 200 characters) and description (up to 4000 characters) are required."})
+                return
+            try:
+                task = add_task(title.strip(), description.strip())
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(201, {"task": task})
             return
 
         self._json(404, {"error": "not found"})

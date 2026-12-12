@@ -36,6 +36,23 @@ def test_index_is_self_contained_liquid_glass():
     assert "https://" not in html
 
 
+def test_agentic_navigation_and_live_screens_are_present():
+    html = server.index_html()
+    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    for screen in ("chat", "memory", "agents", "automation", "tasks", "settings"):
+        assert f'data-screen="{screen}"' in html
+    assert 'id="assistantOrb"' in html
+    assert "SpeechRecognition" in script
+    assert all(endpoint in script for endpoint in ("/api/workers", "/api/tasks", "/api/jobs", "/api/proposals"))
+
+
+def test_service_worker_keeps_api_live_and_refreshes_app_script():
+    worker = (server.WEB_DIR / "sw.js").read_text(encoding="utf-8")
+    assert "url.pathname.startsWith('/api/')" in worker
+    assert "url.pathname === '/app.js'" in worker
+    assert "ash-beta-shell-v4" in worker
+
+
 def test_pwa_manifest_and_icons_exist():
     manifest = json.loads((server.WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert manifest["display"] == "standalone"
@@ -175,6 +192,46 @@ def test_same_origin_post_is_allowed(monkeypatch):
         )
     assert status == 200
     assert json.loads(body)["reply"] == "echo:hello"
+
+
+def test_same_hostname_with_different_origin_port_is_rejected():
+    with running_server() as port:
+        status, _, _ = request(
+            port, "POST", "/api/chat",
+            body=json.dumps({"message": "hello"}),
+            headers={"Content-Type": "application/json",
+                     "Origin": f"http://127.0.0.1:{port + 1}"},
+        )
+    assert status == 403
+
+
+def test_task_creation_uses_the_real_task_manager(monkeypatch):
+    saved = {}
+
+    def capture(title, description):
+        saved.update({"title": title, "description": description})
+        return {"id": "test-task", **saved, "status": "pending"}
+
+    monkeypatch.setattr(server, "add_task", capture)
+    with running_server() as port:
+        status, _, body = request(
+            port, "POST", "/api/tasks",
+            body=json.dumps({"title": "Review notes", "description": "Exam revision"}),
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+        )
+    assert status == 201
+    assert json.loads(body)["task"]["status"] == "pending"
+    assert saved == {"title": "Review notes", "description": "Exam revision"}
+
+
+def test_task_creation_rejects_invalid_input():
+    with running_server() as port:
+        status, _, _ = request(
+            port, "POST", "/api/tasks",
+            body=json.dumps({"title": "  ", "description": ""}),
+            headers={"Content-Type": "application/json"},
+        )
+    assert status == 400
 
 
 def test_security_headers_are_sent():

@@ -1129,4 +1129,7 @@ def _run_with_lifecycle(task_title, task_description="", *,
         except Exception:  # noqa: BLE001 - preserve the worker failure state
             pass
         logger.warning("Background worker %s terminated: %s", job_id, sanitized)
-        raise
+        # This is a daemon thread with no caller to notify. Keep termination
+        # contained here; the persisted failure and terminal registry state
+        # are the worker's observable outcome.
+        return None

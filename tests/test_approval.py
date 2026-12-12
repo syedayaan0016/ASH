@@ -93,3 +93,16 @@ def test_review_proposals_ignores_symlinked_directory(tmp_path, monkeypatch):
 
     result = ap.review_proposals()
     assert [item["file"] for item in result] == ["proposals/real.py"]
+
+
+def test_read_proposal_is_bounded_and_returns_reviewable_source(tmp_path, monkeypatch):
+    proposal = tmp_path / "automation" / "proposals" / "example.py"
+    proposal.parent.mkdir(parents=True)
+    proposal.write_text("VALUE = 'visible source'\n", encoding="utf-8")
+    monkeypatch.setattr(ap, "_resolve_proposal", lambda _: proposal)
+    monkeypatch.setattr(ap, "PROJECT_ROOT", tmp_path)
+
+    result = ap.read_proposal("automation/proposals/example.py", max_chars=8)
+    assert result["file"] == "automation/proposals/example.py"
+    assert result["content"] == "VALUE = "
+    assert result["truncated"] is True
