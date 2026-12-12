@@ -328,3 +328,22 @@ def promote_memory(memory_id):
                 _save_profile_unlocked(profile)
                 return item
     return None
+
+
+def export_profile():
+    """Return a validated, portable copy of the memory profile."""
+    return load_profile()
+
+
+def import_profile(profile):
+    """Validate and replace the memory profile from portable data.
+
+    The whole profile (enabled flag and items) is restored, so an export
+    round-trips exactly. Invalid data is rejected before anything is written.
+    """
+    validate_profile(profile)
+
+    with _profile_lock():
+        _save_profile_unlocked(profile)
+
+    return profile

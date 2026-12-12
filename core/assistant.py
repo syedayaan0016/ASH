@@ -20,6 +20,8 @@ from core.memory import (
     delete_memory,
     update_memory,
     promote_memory,
+    export_profile,
+    import_profile,
 )
 from core.context import (
     conversation_context_instruction,
@@ -452,6 +454,37 @@ def handle_memory_command(command):
                 "Memory promoted."
                 if promote_memory(parts[2])
                 else "Memory ID not found."
+            )
+
+        if action == "export":
+            profile = export_profile()
+            payload = json.dumps(profile, indent=2, ensure_ascii=False)
+
+            if len(parts) == 2:
+                return payload
+            if len(parts) != 3:
+                return "Usage: /memory export [path]"
+
+            path = Path(parts[2]).expanduser()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(payload + "\n", encoding="utf-8")
+            return f"Memory exported to {path}."
+
+        if action == "import":
+            if len(parts) != 3:
+                return "Usage: /memory import <path>"
+
+            path = Path(parts[2]).expanduser()
+
+            if not path.is_file():
+                return f"Memory file not found: {path}"
+
+            profile = import_profile(
+                json.loads(path.read_text(encoding="utf-8"))
+            )
+            return (
+                f"Memory imported. Items: {len(profile['items'])} | "
+                f"{'ON' if profile['enabled'] else 'OFF'}."
             )
 
         return "Unknown memory command."

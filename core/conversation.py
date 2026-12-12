@@ -21,6 +21,8 @@ REFERENCE_PATTERNS = [
     r"\bthe other\b",
     r"\bthe first\b",
     r"\bthe second\b",
+    r"\bthe last one\b",
+    r"\bthe previous\b",
     r"\bwhat about\b",
     r"\bhow about\b",
     r"\bcontinue\b",
@@ -28,7 +30,22 @@ REFERENCE_PATTERNS = [
     r"\bexplain more\b",
     r"\btell me more\b",
     r"\band then\b",
+    r"\bwhy so\b",
+    r"\bhow so\b",
+    r"\bwhat do you mean\b",
+    r"\byou mean\b",
+    r"\bmore detail\b",
+    r"\belaborate\b",
+    r"\bexpand on\b",
+    r"\bsummar(?:y|ise|ize)\b",
+    r"\brepeat\b",
+    r"\bmentioned\b",
+    r"\bcompare\b",
 ]
+
+# Question openers that are follow-ups only when the rest of the question
+# carries little new content (see is_likely_follow_up).
+_ELLIPTICAL_STARTERS = {"why", "how", "which", "what", "really"}
 
 REFERENCE_REGEX = re.compile(
     "|".join(REFERENCE_PATTERNS),
@@ -44,6 +61,21 @@ def get_last_user_message(messages):
         if (
             isinstance(message, dict)
             and message.get("role") == "user"
+            and isinstance(message.get("content"), str)
+        ):
+            return message["content"].strip()
+
+    return ""
+
+
+def _last_content(messages, role):
+    if not isinstance(messages, list):
+        return ""
+
+    for message in reversed(messages):
+        if (
+            isinstance(message, dict)
+            and message.get("role") == role
             and isinstance(message.get("content"), str)
         ):
             return message["content"].strip()
@@ -84,20 +116,30 @@ def is_likely_follow_up(question, messages):
     ):
         return True
 
-    # Heuristic: short question with strong keyword overlap to previous
-    # user message is likely a follow-up.
+    # Elliptical question ("why?", "which one?", "how come?"): a question
+    # opener plus at most one content word adds little new topic of its own,
+    # so it most likely refers to what was just discussed.
+    content_words = [w for w in words if w not in _STOP and w not in _ELLIPTICAL_STARTERS]
+    if (
+        words
+        and words[0] in _ELLIPTICAL_STARTERS
+        and len(words) <= 3
+        and len(content_words) <= 1
+    ):
+        return True
+
+    # Heuristic: short question with strong keyword overlap to the previous
+    # user message or the assistant's last reply is likely a follow-up.
     if len(words) <= 6 and len(words) > 0:
-        prev = ""
-        for m in reversed(messages if isinstance(messages, list) else []):
-            if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
-                prev = m["content"]
-                break
-        if prev:
-            overlap = len(_get_keywords(question) & _get_keywords(prev))
-            if overlap >= 2:
-                return True
-            if overlap >= 1 and any(w in {"it", "that", "this", "they", "them"} for w in words):
-                return True
+        question_keywords = _get_keywords(question)
+        previous_keywords = _get_keywords(previous_message)
+        reply_keywords = _get_keywords(_last_content(messages, "assistant"))
+
+        overlap = len(question_keywords & (previous_keywords | reply_keywords))
+        if overlap >= 2:
+            return True
+        if overlap >= 1 and any(w in {"it", "that", "this", "they", "them"} for w in words):
+            return True
 
     return False
 

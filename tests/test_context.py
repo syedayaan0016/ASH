@@ -122,3 +122,31 @@ def test_build_dynamic_context_marks_untrusted():
     assert "untrusted" in ctx.lower()
     assert "FastAPI" in ctx
     assert len(ctx) <= 300
+
+def test_followup_expanded_discourse_patterns():
+    msgs = [{"role": "user", "content": "Explain Python decorators"}]
+    assert is_likely_follow_up("can you elaborate", msgs) is True
+    assert is_likely_follow_up("expand on that", msgs) is True
+    assert is_likely_follow_up("summarise the last one", msgs) is True
+
+
+def test_followup_elliptical_question():
+    msgs = [{"role": "user", "content": "Explain Python decorators"}]
+    assert is_likely_follow_up("which one?", msgs) is True
+    assert is_likely_follow_up("why", msgs) is True
+
+
+def test_followup_overlaps_assistant_reply():
+    msgs = [
+        {"role": "user", "content": "How do I install this?"},
+        {"role": "assistant", "content": "Use pip install fastapi then run uvicorn."},
+    ]
+    assert is_likely_follow_up("fastapi uvicorn?", msgs) is True
+
+
+def test_followup_negative_long_new_question():
+    msgs = [
+        {"role": "user", "content": "Explain Python decorators"},
+        {"role": "assistant", "content": "Decorators wrap functions."},
+    ]
+    assert is_likely_follow_up("what is the weather in Mumbai", msgs) is False

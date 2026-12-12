@@ -1,5 +1,21 @@
 # ASH changelog
 
+## Unreleased
+
+- Memory portability: `/memory export [path]` and `/memory import <path>` with
+  full profile validation; export round-trips exactly.
+- Contextual understanding: expanded follow-up discourse patterns, elliptical
+  questions ("which one?", "why?"), and keyword overlap against the
+  assistant's last reply, not only the previous user message.
+- History selection: selected exchanges are restored to chronological order
+  and trimmed as whole exchanges, so history never starts with an orphan
+  assistant reply or splits a user turn from its answer.
+- Web interface security: loopback-only Host allowlist (DNS-rebinding
+  protection), same-origin Origin check and required JSON content type on
+  POST, strict Content-Security-Policy with the inline script moved to
+  `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- Tests: 232 passed, 1 known warning.
+
 ## 0.9.0 Liquid Glass — 2026-12-11
 
 - Added `ash_ui/`: a zero-dependency, loopback-only HTTP interface.

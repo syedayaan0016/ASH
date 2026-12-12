@@ -43,3 +43,46 @@ def test_select_relevant_history_returns_list():
 def test_is_code_like():
     assert is_code_like("import os\ndef f():\n    pass") is True
     assert is_code_like("hello world") is False
+
+def test_select_relevant_history_is_chronological():
+    msgs = [
+        {"role": "user", "content": "python decorators basics"},
+        {"role": "assistant", "content": "basics reply"},
+        {"role": "user", "content": "python decorators advanced"},
+        {"role": "assistant", "content": "advanced reply"},
+        {"role": "user", "content": "lunch plans"},
+        {"role": "assistant", "content": "lunch reply"},
+    ]
+    res = select_relevant_history(msgs, "python decorators", max_messages=4)
+    contents = [m["content"] for m in res]
+    assert contents == sorted(
+        contents,
+        key=lambda c: [m["content"] for m in msgs].index(c),
+    )
+
+
+def test_select_relevant_history_never_starts_with_assistant():
+    msgs = [
+        {"role": "user", "content": "python decorators one"},
+        {"role": "assistant", "content": "reply one"},
+        {"role": "user", "content": "python decorators two"},
+        {"role": "assistant", "content": "reply two"},
+        {"role": "user", "content": "python decorators three"},
+    ]
+    res = select_relevant_history(msgs, "python decorators", max_messages=2)
+    assert res
+    assert res[0]["role"] == "user"
+    assert len(res) <= 2
+
+
+def test_select_relevant_history_keeps_exchanges_whole():
+    msgs = [
+        {"role": "user", "content": "alpha"},
+        {"role": "assistant", "content": "alpha reply"},
+        {"role": "user", "content": "beta"},
+        {"role": "assistant", "content": "beta reply"},
+    ]
+    res = select_relevant_history(msgs, "alpha beta", max_messages=3)
+    assert len(res) % 2 == 0 or res[-1]["role"] == "user"
+    roles = [m["role"] for m in res]
+    assert roles == ["user", "assistant"] or roles == ["user", "assistant", "user", "assistant"]

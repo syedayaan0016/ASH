@@ -186,10 +186,26 @@ def select_relevant_history(
     if not selected:
         selected = exchanges[-1:]
 
-    result = [
-        message.copy()
-        for exchange in selected
-        for message in exchange
-    ]
+    # Relevance ranking is not chronological: restore conversation order
+    # before the history is shown to the model.
+    positions = {id(exchange): index for index, exchange in enumerate(exchanges)}
+    selected.sort(key=lambda exchange: positions[id(exchange)])
 
-    return result[-max_messages:]
+    # Trim whole exchanges from the oldest end so a user turn is never
+    # separated from its reply, then drop any leading orphan reply.
+    budgeted = []
+    used = 0
+    for exchange in reversed(selected):
+        if used + len(exchange) > max_messages:
+            break
+        budgeted = [message.copy() for message in exchange] + budgeted
+        used += len(exchange)
+
+    if not budgeted:
+        # A single exchange larger than the budget: keep its user turn.
+        budgeted = [selected[-1][0].copy()]
+
+    while budgeted and budgeted[0]["role"] != "user":
+        budgeted.pop(0)
+
+    return budgeted
