@@ -38,6 +38,14 @@
 - `_request_with_retry()` does not sleep after its final attempt.
 - Error text is sanitized; raw keys are never logged.
 
+## Local web interface
+
+- Binds loopback only (`127.0.0.1`, `localhost`, `::1`).
+- Rejects requests whose `Host` header is not a loopback name, which blocks DNS-rebinding attacks from web pages.
+- `POST` requires `Content-Type: application/json` and a same-origin (or absent) `Origin` header.
+- Served with a strict Content-Security-Policy (`script-src 'self'`, no inline script), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `nosniff` and `no-store`.
+- There is no login token: any other local app on the device can still call loopback. The checks protect against web content and rebinding, not against other local software.
+
 ## Known limits
 
 - There is no OS sandbox. Treat generated proposals as untrusted until reviewed.

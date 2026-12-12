@@ -1,6 +1,7 @@
-const CACHE = 'ash-beta-shell-v1';
+const CACHE = 'ash-beta-shell-v2';
 const SHELL = [
   '/',
+  '/app.js',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png'

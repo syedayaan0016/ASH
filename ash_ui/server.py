@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import dev
 from core import __version__
@@ -17,6 +17,25 @@ from core.memory import list_memories
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_BODY = 16_000
+# Loopback names only: a rebound DNS name must never reach this server.
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
+    "worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+def _hostname(value: str) -> str:
+    """Hostname of a Host header or Origin URL, or '' when unparseable."""
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value if "://" in value else "//" + value)
+        return parsed.hostname or ""
+    except ValueError:
+        return ""
+
 
 
 def index_html() -> str:
@@ -54,8 +73,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.end_headers()
         self.wfile.write(data)
+
+    def _host_allowed(self) -> bool:
+        return _hostname(self.headers.get("Host", "")) in ALLOWED_HOSTS
+
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        return origin is None or _hostname(origin) in ALLOWED_HOSTS
+
+    def _reject_cross_site(self) -> bool:
+        """Return True (and answer 403/415) when the request must not be handled."""
+        if not self._host_allowed():
+            self._json(403, {"error": "forbidden host"})
+            return True
+        return False
 
     def _json(self, code: int, payload: dict):
         self._send(code, json.dumps(payload), "application/json; charset=utf-8")
@@ -74,9 +110,17 @@ class Handler(BaseHTTPRequestHandler):
         return payload if isinstance(payload, dict) else None
 
     def do_GET(self):
+        if self._reject_cross_site():
+            return
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send(200, index_html(), "text/html; charset=utf-8")
+        elif path == "/app.js":
+            self._send(
+                200,
+                (WEB_DIR / "app.js").read_text(encoding="utf-8"),
+                "application/javascript; charset=utf-8",
+            )
         elif path == "/manifest.webmanifest":
             self._send(
                 200,
@@ -104,6 +148,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        if self._reject_cross_site():
+            return
+        if not self._origin_allowed():
+            self._json(403, {"reply": "Cross-origin request rejected."})
+            return
+        content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            self._json(415, {"reply": "Content-Type must be application/json."})
+            return
         path = urlparse(self.path).path
         payload = self._read_json()
         if payload is None:

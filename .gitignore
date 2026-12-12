@@ -29,3 +29,6 @@ automation/logs/
 *.tmp
 *.lock
 automation/proposals/
+
+# Local hygiene archives (not source)
+archive/

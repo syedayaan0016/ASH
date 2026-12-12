@@ -1,4 +1,5 @@
 """Tests for the local Liquid Glass web interface."""
+import contextlib
 import http.client
 import json
 import sys
@@ -30,7 +31,7 @@ def test_index_is_self_contained_liquid_glass():
     assert "Memory garden" in html
     assert "backdrop-filter" in html
     assert "manifest.webmanifest" in html
-    assert "serviceWorker" in html
+    assert "serviceWorker" in (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
     assert "http://" not in html
     assert "https://" not in html
 
@@ -110,3 +111,87 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         httpd.shutdown()
         thread.join(timeout=5)
         httpd.server_close()
+
+
+@contextlib.contextmanager
+def running_server():
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield httpd.server_port
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def request(port, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def test_foreign_host_header_is_rejected():
+    with running_server() as port:
+        status, _, body = request(port, "GET", "/api/status",
+                                  headers={"Host": "rebind.example:8000"})
+    assert status == 403
+    assert b"forbidden host" in body
+
+
+def test_cross_origin_post_is_rejected():
+    with running_server() as port:
+        status, _, _ = request(
+            port, "POST", "/api/chat",
+            body=json.dumps({"message": "hi"}),
+            headers={"Content-Type": "application/json", "Origin": "http://evil.example"},
+        )
+    assert status == 403
+
+
+def test_post_requires_json_content_type():
+    with running_server() as port:
+        status, _, _ = request(
+            port, "POST", "/api/chat",
+            body=json.dumps({"message": "hi"}),
+            headers={"Content-Type": "text/plain"},
+        )
+    assert status == 415
+
+
+def test_same_origin_post_is_allowed(monkeypatch):
+    monkeypatch.setattr(server, "chat", lambda message: "echo:" + message)
+    with running_server() as port:
+        status, _, body = request(
+            port, "POST", "/api/chat",
+            body=json.dumps({"message": "hello"}),
+            headers={"Content-Type": "application/json",
+                     "Origin": f"http://127.0.0.1:{port}"},
+        )
+    assert status == 200
+    assert json.loads(body)["reply"] == "echo:hello"
+
+
+def test_security_headers_are_sent():
+    with running_server() as port:
+        status, headers, _ = request(port, "GET", "/")
+    assert status == 200
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    csp = headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+
+
+def test_app_js_is_served():
+    with running_server() as port:
+        status, headers, body = request(port, "GET", "/app.js")
+    assert status == 200
+    assert headers["Content-Type"].startswith("application/javascript")
+    assert b"serviceWorker" in body
