@@ -24,6 +24,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
@@ -374,7 +375,7 @@ class GeminiProvider:
         model = model or os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={key}"
+            f"{quote(model, safe='')}:generateContent?key={quote(key, safe='')}"
         )
 
         contents = []

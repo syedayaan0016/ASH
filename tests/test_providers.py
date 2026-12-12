@@ -119,6 +119,27 @@ def test_ollama_availability_is_cached(monkeypatch):
     assert len(calls) == 2
 
 
+def test_gemini_model_name_is_url_encoded(monkeypatch):
+    captured = {}
+
+    class Response:
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+
+    def fake_request(method, url, **kwargs):
+        captured["url"] = url
+        return Response()
+
+    monkeypatch.setattr(pl, "_request_with_retry", fake_request)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    provider = pl.GeminiProvider()
+    assert provider.chat([{"role": "user", "content": "hi"}],
+                         model="gemini 2.0/flash") == "ok"
+    assert "gemini%202.0%2Fflash:generateContent" in captured["url"]
+    assert "gemini 2.0/flash" not in captured["url"]
+
+
 def test_classify_error_configuration():
     assert pl.classify_error(Exception("missing GROQ_API_KEY")) == "configuration"
     assert pl.classify_error(Exception("api key not configured")) == "configuration"

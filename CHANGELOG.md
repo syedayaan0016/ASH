@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Context compaction: `core/compaction.py` enforces a token budget on the
+  assembled history (`ASH_CONTEXT_BUDGET`, default 2000 tokens). Newest
+  exchanges stay verbatim, older ones become a short deterministic summary
+  (fully offline, no model call), and a user turn is never split from its
+  reply. The summary is injected as reference data, not instructions, and the
+  UI trace reports dropped exchanges and before/after token estimates.
+- Providers: the Gemini model name and key are URL-encoded in the request
+  URL, so custom model ids with spaces or slashes cannot corrupt the path.
 - Memory portability: `/memory export [path]` and `/memory import <path>` with
   full profile validation; export round-trips exactly.
 - Contextual understanding: expanded follow-up discourse patterns, elliptical
@@ -14,7 +22,7 @@
   protection), same-origin Origin check and required JSON content type on
   POST, strict Content-Security-Policy with the inline script moved to
   `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
-- Tests: 232 passed, 1 known warning.
+- Tests: 250 passed, 1 known warning.
 
 ## 0.9.0 Liquid Glass — 2026-12-11
 

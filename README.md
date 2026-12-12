@@ -23,9 +23,9 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Tasks:** `automation/task_manager.py` — file-locked state, atomic claim, heartbeat, stale-task recovery, desired-vs-actual status reporting.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
-- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with Thought Trace, Memory Garden and Provider Pulse; install it via Add to Home Screen (loopback only, no external assets).
+- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, temporary chat history, memory controls/search, live agent/task/job views, and proposal review. API data is never cached; the app shell is available offline.
 - **Developer CLI:** `dev.py run|status|jobs|providers|state|apply|recover|demo`.
-- **Tests:** `python -m pytest -q` — 215 passing, 1 known warning.
+- **Tests:** `python -m pytest -q` — 250 passing with no warnings (current local run).
 
 ## Quick start
 
@@ -39,6 +39,11 @@ python ash.py ui                  # local Liquid Glass web interface
 python dev.py state --json        # machine-readable ASH state
 python -m pytest -q               # full test suite
 ```
+
+The web interface is local-only and has no login boundary: any local application
+on the device can reach loopback. Do not bind it to a LAN address. See
+[`docs/API.md`](docs/API.md), [`docs/SECURITY.md`](docs/SECURITY.md), and
+[`docs/RECOVERY.md`](docs/RECOVERY.md) before using automation or restoring state.
 
 ## Architecture overview
 
@@ -76,5 +81,5 @@ Details: `docs/ARCHITECTURE.md`.
 - Offline LLM operation requires a local Ollama-compatible server; no model is bundled.
 - Voice depends on Termux API commands, not native Android speech APIs.
 - No native Android UI yet.
-- Structured context compaction and full multi-agent orchestration are not implemented.
+- Full multi-agent orchestration is not implemented.
 - This repository has no license file; treat it as personal/private until one is added.

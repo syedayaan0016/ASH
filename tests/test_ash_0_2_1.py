@@ -108,6 +108,51 @@ def test_assistant_success_saves_memory(tmp_path):
     assert msgs[0]["role"] == "user" and msgs[1]["content"] == "Hello there"
 
 
+def test_assistant_compacts_long_history_into_system_prompt(tmp_path, monkeypatch):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    history = [
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "old answer"},
+        {"role": "user", "content": "newest question"},
+        {"role": "assistant", "content": "newest answer"},
+    ]
+    mem_file.write_text(json.dumps(history))
+
+    def fake_compact(messages, max_tokens=None):
+        return {
+            "messages": messages[-2:],
+            "summary": "- User asked: old question | Reply began: old answer",
+            "dropped_exchanges": 1,
+            "estimated_tokens_before": 900,
+            "estimated_tokens_after": 400,
+        }
+
+    monkeypatch.setattr(ca, "compact_history", fake_compact)
+    captured = {}
+
+    def fake_chat(messages, **kwargs):
+        captured["messages"] = messages
+        return "ok"
+
+    with patch("core.assistant.llm_chat", side_effect=fake_chat):
+        assert ca.chat("what did we decide?") == "ok"
+
+    system = captured["messages"][0]
+    assert system["role"] == "system"
+    assert "EARLIER CONVERSATION (compressed summary" in system["content"]
+    assert "old question" in system["content"]
+    # Only the messages kept by compaction are forwarded.
+    assert [m["content"] for m in captured["messages"][1:-1]] == [
+        "newest question", "newest answer",
+    ]
+    assert ca.LAST_CONTEXT["compaction_dropped"] == 1
+    assert ca.LAST_CONTEXT["compaction_tokens_before"] == 900
+    assert ca.LAST_CONTEXT["compaction_tokens_after"] == 400
+
+
 def test_assistant_failure_no_save(tmp_path):
     mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
     ca.MEMORY = str(mem_file)
