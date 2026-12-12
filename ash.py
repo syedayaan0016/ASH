@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Friendly command line for ASH (Autonomous Smart Helper)."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core import __version__
+from core.assistant import handle_memory_command, main as chat_main
+import dev
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="ash", description="ASH — Autonomous Smart Helper"
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("chat", help="Start the conversational assistant")
+    sub.add_parser("demo", help="Run the offline capability demo")
+    sub.add_parser("status", help="Show provider and state summary")
+    ui = sub.add_parser("ui", help="Start the local Liquid Glass web interface")
+    ui.add_argument("--host", default="127.0.0.1", help="Bind address (loopback by default)")
+    ui.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
+
+    memory = sub.add_parser("memory", help="Run a memory command")
+    memory.add_argument(
+        "args",
+        nargs=argparse.REMAINDER,
+        help='e.g. on, list, add category "content", update ID "content"',
+    )
+
+    sub.add_parser("version", help="Print the ASH version")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "chat":
+        chat_main()
+        return 0
+
+    if args.command == "demo":
+        dev._run_demo()
+        return 0
+
+    if args.command == "status":
+        print(f"ASH {__version__}")
+        print("Providers:", ", ".join(dev.available_providers()) or "(none)")
+        print(json.dumps({
+            "jobs": len(dev.list_jobs()),
+            "tasks": len(dev.list_tasks()),
+            "workers": len(dev.list_workers()),
+            "divergences": {
+                "tasks": dev.task_divergences(),
+                "jobs": dev.job_divergences(),
+            },
+        }, indent=2, default=str))
+        return 0
+
+    if args.command == "memory":
+        command = " ".join(["/memory"] + list(args.args)) if args.args else "/memory"
+        print(handle_memory_command(command))
+        return 0
+
+    if args.command == "ui":
+        from ash_ui.server import create_server
+        server = create_server(args.host, args.port)
+        print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}")
+        print("Press Ctrl+C to stop. Bound to loopback only.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+        return 0
+
+    if args.command == "version":
+        print(__version__)
+        return 0
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

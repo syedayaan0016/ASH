@@ -1,0 +1,49 @@
+# Credentials and environment
+.env
+.env.*
+!.env.example
+
+# Personal information and conversation data
+memory/
+config/identity.json
+
+# Existing backups
+backups/
+*.backup
+*.backup*
+*.save
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Automation runtime data
+automation/state/
+automation/logs/
+*.log
+
+# Temporary files
+.tmp/
+*.tmp
+*.lock
+automation/proposals/
+
+# Local hygiene archives (not source)
+archive/
+
+# Graphify knowledge graph output
+graphify-out/
+
+# Android native shell build output (source lives in android/)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.log
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/

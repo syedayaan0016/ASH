@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ash"
+version = "1.0.0rc1"
+description = "ASH AI personal assistant"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.32,<3",
+    "python-dotenv>=1.0,<2",
+]
+
+[project.scripts]
+ash = "ash:main"
+
+[tool.setuptools]
+py-modules = ["ash", "dev"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "automation*", "providers*", "ash_ui*", "payments*"]
+
+[tool.setuptools.package-data]
+ash_ui = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

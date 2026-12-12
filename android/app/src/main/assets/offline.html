@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ASH is not running</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: radial-gradient(120% 80% at 50% 0%, #0d1b2e 0%, #000 70%);
+      color: #e8f1ff; font: 16px/1.5 system-ui, -apple-system, sans-serif;
+      padding: 24px; text-align: center;
+    }
+    .card {
+      max-width: 420px; padding: 28px 22px; border-radius: 22px;
+      background: rgba(20, 32, 52, 0.55);
+      border: 1px solid rgba(90, 170, 255, 0.25);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(18px);
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 6px; letter-spacing: 0.4px; }
+    p { color: #9fb4cf; margin: 10px 0; }
+    code {
+      display: block; margin: 12px 0; padding: 10px 12px; border-radius: 12px;
+      background: rgba(0, 0, 0, 0.45); color: #8fd0ff;
+      font: 14px/1.4 ui-monospace, monospace; overflow-x: auto;
+    }
+    button {
+      margin-top: 12px; min-height: 46px; padding: 0 26px; border-radius: 999px;
+      border: 1px solid rgba(90, 170, 255, 0.5); cursor: pointer;
+      background: linear-gradient(180deg, #12365e, #0a1f36); color: #dcecff;
+      font: inherit; font-weight: 600;
+    }
+    button:active { transform: scale(0.97); }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>ASH is asleep</h1>
+    <p>The local ASH server is not reachable on this device.</p>
+    <p>Start it in the AntiGem terminal, then retry:</p>
+    <code>python ash.py ui</code>
+    <button type="button" onclick="retry()">Retry</button>
+    <p id="hint"></p>
+  </main>
+  <script>
+    function retry() {
+      if (window.ASHNative && typeof ASHNative.reloadAsh === 'function') {
+        ASHNative.reloadAsh();
+      } else {
+        location.href = 'http://127.0.0.1:8765/';
+      }
+      document.getElementById('hint').textContent = 'Reconnecting…';
+    }
+  </script>
+</body>
+</html>

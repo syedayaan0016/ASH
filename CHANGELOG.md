@@ -1,0 +1,97 @@
+# ASH changelog
+
+## 1.0.0-rc1 — 2026-12-12
+
+- Launch packaging: `ash` console script (`pip install .` then `ash` works
+  anywhere), `dev` module included, CI matrix extended to Python 3.14.
+- Payments (optional, hosted checkout only): Stripe and Razorpay
+  adapters with a mock provider, HMAC webhook verification (Stripe
+  replay window, Razorpay raw-body), idempotent privacy-minimal SQLite
+  ledger, loopback-only webhook receiver and a `dev.py payments`
+  status command. No card data is ever handled; test keys are
+  enforced unless `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
+- License NOTICE file; README roadmap and limitations refreshed.
+- Release identity: version 1.0.0-rc1 in `core`, `pyproject.toml` and the UI.
+- License: the project is now Apache-2.0 (`LICENSE`, `pyproject.toml`).
+- Native Android shell (`android/`, Kotlin WebView): hosts the local UI,
+  bridges system speech recognition and text-to-speech as `window.ASHNative`,
+  allows cleartext for loopback only and blocks non-loopback WebView
+  requests. Debug APK built and verified on this device.
+- Multi-agent orchestration: `automation/agents.py` defines planner, coder,
+  reviewer and tester roles; `automation/orchestrator.py` plans a task,
+  drafts steps with bounded parallel workers (default 1, max 3 via
+  `ASH_ORCHESTRATOR_WORKERS`), optionally gates each proposal through the
+  reviewer agent (`ASH_ORCHESTRATOR_REVIEW=1`) and queues every passing
+  proposal for human approval. Nothing is executed or auto-approved.
+  New CLI: `python dev.py orchestrate "task" [--steps N] [--workers N]
+  [--review] [--provider P]`.
+- Context compaction: `core/compaction.py` targets a token budget for the
+  assembled history (`ASH_CONTEXT_BUDGET`, default 2000 tokens). Newest
+  exchanges stay verbatim (the single newest exchange is never split, so it
+  can exceed the budget alone), older ones become a short deterministic
+  summary (fully offline, no model call). The summary is injected as
+  reference data, not instructions, and the trace reports dropped exchanges
+  and before/after token estimates. A malformed `ASH_CONTEXT_BUDGET` falls
+  back to the default instead of crashing chat.
+- Approval state: decisions are serialized with a file lock, so concurrent
+  web/CLI decisions cannot lose an update.
+- Web interface: refuses non-loopback binds; `/api/status` degrades to an
+  error field on corrupt runtime state instead of taking the UI offline.
+- Providers: the Gemini model name and key are URL-encoded in the request
+  URL, so custom model ids with spaces or slashes cannot corrupt the path.
+- Memory portability: `/memory export [path]` and `/memory import <path>` with
+  full profile validation; export round-trips exactly.
+- Contextual understanding: expanded follow-up discourse patterns, elliptical
+  questions ("which one?", "why?"), and keyword overlap against the
+  assistant's last reply, not only the previous user message.
+- History selection: selected exchanges are restored to chronological order
+  and trimmed as whole exchanges, so history never starts with an orphan
+  assistant reply or splits a user turn from its answer.
+- Web interface security: loopback-only Host allowlist (DNS-rebinding
+  protection), same-origin Origin check and required JSON content type on
+  POST, strict Content-Security-Policy with the inline script moved to
+  `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- Tests: 278 passed.
+
+## 0.9.0 Liquid Glass — 2026-12-11
+
+- Added `ash_ui/`: a zero-dependency, loopback-only HTTP interface.
+- Added `ash.py ui [--host] [--port]` to launch it at `http://127.0.0.1:8765`.
+- Self-contained glass UI with animated aurora, frosted panels, chat, provider/memory panel, light/dark glass.
+- Endpoints: `/api/status`, `/api/chat`, `/api/memory`, `GET /`.
+- Version bumped to 0.9.0 in `core` and `pyproject.toml`.
+- Beta polish: Thought Trace, Memory Garden, Provider Pulse and a "why ASH" strip.
+- Installable PWA: manifest, service worker, offline shell and generated icons.
+- Tests: 215 passed, 1 known warning; live PWA HTTP smoke test passed.
+
+## 0.4.0 foundation — 2026-12-11
+
+### Reliability
+- Worker lifecycle states with explicit transitions, reaper-confirmed thread release, shutdown sessions and overall deadlines.
+- Owner identity using nonce plus Linux process start time; PID reuse is detected via `/proc`.
+- CAS orphan recovery with durable recovery intent, exact task/job linkage and idempotent finalization.
+- Task state file locking, atomic claim, heartbeat, stale-task recovery and desired-vs-actual divergence reports.
+- Provider failure contracts, transient-only cooldowns, retry without final-attempt sleeps, and hardened JSON extraction.
+
+### User control
+- Opt-in memory with admission policy, provenance and explicit promotion of internal evidence.
+- `/memory on|off|add|list|update|delete|promote`.
+- Approved proposals are syntax-checked, backed up and applied only by explicit command.
+
+### Developer experience
+- `dev.py run|status|jobs|providers|state|apply|recover|demo`.
+- `ash chat|demo|status|memory|version` friendly CLI.
+- `python dev.py demo` — offline presentation walkthrough using temporary state.
+- `state --json` exposes jobs, tasks, workers, providers and divergences.
+- Per-test runtime-state isolation; real state files are never mutated by tests.
+
+### Documentation
+- `README.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/DEMO.md`.
+
+### Tests
+- 205 passed, 1 known warning (intentional SystemExit thread-exception test).
+
+### Known limitations
+- Offline LLM operation requires a local Ollama-compatible server.
+- Voice uses Termux commands, not native Android speech APIs.
+- No native Android UI or structured context compaction yet.
