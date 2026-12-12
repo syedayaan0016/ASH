@@ -106,7 +106,7 @@ def test_stripe_webhook_signature(monkeypatch):
 
 def test_razorpay_webhook_signature(monkeypatch):
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "rzp_whsec")
-    payload = b'{"event":"payment.captured"}'
+    payload = b'{"event":"payment.captured","created_at":' + str(int(time.time())).encode() + b'}'
     signature = hmac.new(b"rzp_whsec", payload, hashlib.sha256).hexdigest()
     assert gateway.verify_webhook(
         "razorpay", payload, {"X-Razorpay-Signature": signature},

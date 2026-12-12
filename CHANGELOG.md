@@ -1,5 +1,16 @@
 # ASH changelog
 
+## Unreleased
+
+- Razorpay real provider (TEST MODE): Orders API with server-side order
+  creation, dedicated Checkout page with isolated CSP, server-side payment
+  signature verification using the stored order id, HMAC webhook processing
+  with raw-body verification, Razorpay payment reconciliation, atomic order
+  state machine with duplicate-credit protection, additive ledger migration
+  and payment-id dedupe. Mock and Stripe providers unchanged.
+- Android shell: `ASHNative.openCheckout()` opens the local checkout page in
+  the system browser; the WebView loopback filter and main CSP are unchanged.
+
 ## 1.0.0-rc1 — 2026-12-12
 
 - Launch packaging: `ash` console script (`pip install .` then `ash` works

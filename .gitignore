@@ -47,3 +47,4 @@ android/*.log
 build/
 dist/
 *.egg-info/
+android/.kotlin/
