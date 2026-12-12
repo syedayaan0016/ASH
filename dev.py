@@ -182,6 +182,21 @@ def main():
         "--reason", default=None, help="Reason recorded in the recovery result",
     )
 
+    orchestrate_parser = subparsers.add_parser(
+        "orchestrate",
+        help="Plan a task with multiple agents and queue proposals for approval",
+    )
+    orchestrate_parser.add_argument("task", help="Task title")
+    orchestrate_parser.add_argument("--description", default="", help="Task description")
+    orchestrate_parser.add_argument("--steps", type=int, default=3,
+                                   help="Maximum number of planned steps")
+    orchestrate_parser.add_argument("--workers", type=int, default=None,
+                                   help="Parallel drafting workers (1-3, default 1)")
+    orchestrate_parser.add_argument("--review", action="store_true",
+                                   help="Ask the reviewer agent to gate each proposal")
+    orchestrate_parser.add_argument("--provider", default=None,
+                                   help="Force a specific provider")
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -260,6 +275,19 @@ def main():
             reason=args.reason,
         )
         print(json.dumps(result, indent=2))
+        return
+
+    if args.command == "orchestrate":
+        from automation.orchestrator import run_orchestration
+        report = run_orchestration(
+            args.task,
+            args.description,
+            max_steps=args.steps,
+            workers=args.workers,
+            review=args.review,
+            provider=args.provider,
+        )
+        print(json.dumps(report, indent=2))
         return
 
     parser.print_help()

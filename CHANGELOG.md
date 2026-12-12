@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Multi-agent orchestration: `automation/agents.py` defines planner, coder,
+  reviewer and tester roles; `automation/orchestrator.py` plans a task,
+  drafts steps with bounded parallel workers (default 1, max 3 via
+  `ASH_ORCHESTRATOR_WORKERS`), optionally gates each proposal through the
+  reviewer agent (`ASH_ORCHESTRATOR_REVIEW=1`) and queues every passing
+  proposal for human approval. Nothing is executed or auto-approved.
+  New CLI: `python dev.py orchestrate "task" [--steps N] [--workers N]
+  [--review] [--provider P]`.
 - Context compaction: `core/compaction.py` enforces a token budget on the
   assembled history (`ASH_CONTEXT_BUDGET`, default 2000 tokens). Newest
   exchanges stay verbatim, older ones become a short deterministic summary
@@ -22,7 +30,7 @@
   protection), same-origin Origin check and required JSON content type on
   POST, strict Content-Security-Policy with the inline script moved to
   `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
-- Tests: 250 passed, 1 known warning.
+- Tests: 259 passed, 1 known warning.
 
 ## 0.9.0 Liquid Glass — 2026-12-11
 

@@ -11,7 +11,7 @@ logical; there is no microservices deployment.
 | Core intelligence | `core/context.py`, `core/conversation.py`, `core/relevance.py`, `core/compaction.py` | Dynamic context, follow-up detection, history ranking, token-budget compaction |
 | Memory | `core/memory.py` | Opt-in profile, admission policy, provenance, promotion |
 | Providers | `providers/llm.py`, `automation/llm_providers.py` | 8 adapters, routing, fallback, cooldown, typed failures |
-| Planning | `automation/ai_planner.py` | Structured plans and code proposals |
+| Planning | `automation/ai_planner.py`, `automation/agents.py`, `automation/orchestrator.py` | Structured plans, agent roles, bounded parallel drafting and review |
 | Execution | `automation/task_manager.py`, `automation/background_dev.py` | Task state, worker lifecycle, recovery, shutdown |
 | Safety | `automation/safety.py`, `automation/approval.py`, `automation/code_generator.py` | Path checks, approval state, proposal sandbox and apply |
 | Observability | `dev.py state`, `automation/progress.py` | Machine-readable state and progress reports |

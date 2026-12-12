@@ -24,8 +24,9 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
 - **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, temporary chat history, memory controls/search, live agent/task/job views, and proposal review. API data is never cached; the app shell is available offline.
-- **Developer CLI:** `dev.py run|status|jobs|providers|state|apply|recover|demo`.
-- **Tests:** `python -m pytest -q` — 250 passing with no warnings (current local run).
+- **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|demo`.
+- **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
+- **Tests:** `python -m pytest -q` — 259 passing with no warnings (current local run).
 
 ## Quick start
 
