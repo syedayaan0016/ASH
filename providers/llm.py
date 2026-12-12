@@ -483,7 +483,7 @@ def _request_with_retry(method, url, *, headers=None, json=None, timeout=DEFAULT
         if response.status_code == 429:
             retry_after = response.headers.get("Retry-After")
             delay = int(retry_after) if retry_after and retry_after.isdigit() else 2 ** attempt
-            last_error = ProviderError(f"rate limited (HTTP 429).")
+            last_error = ProviderError("rate limited (HTTP 429).")
             if attempt < max_attempts - 1:
                 time.sleep(min(delay, 30))
             continue

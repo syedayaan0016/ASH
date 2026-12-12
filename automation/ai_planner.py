@@ -2,7 +2,6 @@ import logging
 
 from automation.llm_providers import chat as _llm_chat
 from automation.llm_providers import extract_json, normalize_code, sanitize_error
-from automation.safety import PROJECT_ROOT
 
 logger = logging.getLogger("ash.ai_planner")
 

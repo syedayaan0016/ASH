@@ -2,6 +2,15 @@
 
 ## 1.0.0-rc1 — 2026-12-12
 
+- Launch packaging: `ash` console script (`pip install .` then `ash` works
+  anywhere), `dev` module included, CI matrix extended to Python 3.14.
+- Payments (optional, hosted checkout only): Stripe and Razorpay
+  adapters with a mock provider, HMAC webhook verification (Stripe
+  replay window, Razorpay raw-body), idempotent privacy-minimal SQLite
+  ledger, loopback-only webhook receiver and a `dev.py payments`
+  status command. No card data is ever handled; test keys are
+  enforced unless `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
+- License NOTICE file; README roadmap and limitations refreshed.
 - Release identity: version 1.0.0-rc1 in `core`, `pyproject.toml` and the UI.
 - License: the project is now Apache-2.0 (`LICENSE`, `pyproject.toml`).
 - Native Android shell (`android/`, Kotlin WebView): hosts the local UI,
@@ -42,7 +51,7 @@
   protection), same-origin Origin check and required JSON content type on
   POST, strict Content-Security-Policy with the inline script moved to
   `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
-- Tests: 267 passed.
+- Tests: 278 passed.
 
 ## 0.9.0 Liquid Glass — 2026-12-11
 

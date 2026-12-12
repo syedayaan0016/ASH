@@ -14,9 +14,15 @@ dependencies = [
     "python-dotenv>=1.0,<2",
 ]
 
+[project.scripts]
+ash = "ash:main"
+
+[tool.setuptools]
+py-modules = ["ash", "dev"]
+
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*", "automation*", "providers*", "ash_ui*"]
+include = ["core*", "automation*", "providers*", "ash_ui*", "payments*"]
 
 [tool.setuptools.package-data]
 ash_ui = ["web/*"]

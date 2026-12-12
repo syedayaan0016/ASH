@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -197,6 +196,13 @@ def main():
     orchestrate_parser.add_argument("--provider", default=None,
                                    help="Force a specific provider")
 
+    payments_parser = subparsers.add_parser(
+        "payments", help="Show payment configuration state and ledger totals"
+    )
+    payments_parser.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON"
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -288,6 +294,20 @@ def main():
             provider=args.provider,
         )
         print(json.dumps(report, indent=2))
+        return
+
+    if args.command == "payments":
+        from payments.gateway import payment_config
+        from payments.ledger import totals
+        data = {"config": payment_config(), "totals": totals()}
+        if args.json:
+            print(json.dumps(data, indent=2))
+        else:
+            config = data["config"]
+            print(f"Provider: {config['provider']}  Currency: {config['currency']}  Live: {config['live']}")
+            print(f"Stripe key: {config['stripe_key_set']}  webhook: {config['stripe_webhook_set']}")
+            print(f"Razorpay key: {config['razorpay_key_set']}  webhook: {config['razorpay_webhook_set']}")
+            print(f"Paid events: {data['totals']['paid_events']}  Amount (minor): {data['totals']['amount_minor']}")
         return
 
     parser.print_help()

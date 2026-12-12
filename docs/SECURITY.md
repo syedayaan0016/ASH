@@ -46,8 +46,21 @@
 - Served with a strict Content-Security-Policy (`script-src 'self'`, no inline script), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `nosniff` and `no-store`.
 - There is no login token: any other local app on the device can still call loopback. The checks protect against web content and rebinding, not against other local software.
 
+## Payments (optional)
+
+See [`docs/PAYMENTS.md`](PAYMENTS.md). Summary:
+
+- Hosted checkout only: ASH never sees or stores card numbers (no PCI
+  cardholder-data scope).
+- Provider secrets live in `.env` only and are never logged or returned.
+- Webhooks require valid HMAC signatures (Stripe with a 5-minute replay
+  window, Razorpay over the raw body) and are recorded idempotently.
+- The ledger stores routing metadata only, never payloads or customer data.
+- Test keys are enforced unless `ASH_PAYMENTS_LIVE=1` and a live key is set.
+- The webhook receiver binds loopback and needs an HTTPS tunnel in front.
+
 ## Known limits
 
 - There is no OS sandbox. Treat generated proposals as untrusted until reviewed.
 - SharedPreferences-style state files are plain JSON with POSIX locks; they are local-only and not encrypted.
-- The repository has no license file; this is a personal project until one is added.
+- Licensed under Apache-2.0 (see `LICENSE`).

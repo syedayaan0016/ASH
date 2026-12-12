@@ -24,9 +24,10 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
 - **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, temporary chat history, memory controls/search, live agent/task/job views, and proposal review. API data is never cached; the app shell is available offline. A native Android shell (`android/`) adds system speech recognition and text-to-speech.
-- **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|demo`.
+- **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|payments|demo`.
+- **Payments (optional):** `payments/` — hosted Stripe/Razorpay checkout (no card data ever touches ASH), HMAC-verified webhooks, idempotent privacy-minimal ledger, loopback-only receiver, test keys enforced until `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 267 passing with no warnings (current local run).
+- **Tests:** `python -m pytest -q` — 278 passing with no warnings (current local run).
 
 ## Quick start
 
@@ -70,17 +71,18 @@ Details: `docs/ARCHITECTURE.md`.
 
 ## Roadmap
 
-- **v0.4.0** — foundation and reliability (current)
-- **v0.5.0** — intelligence and context (compaction, better retrieval)
-- **v0.6.0** — automation (orchestration, recovery receipts, observability)
-- **v0.7.0** — voice
-- **v0.8.0–0.9.0** — Android integration and Liquid Glass UI
-- **v1.0.0** — integrated personal assistant
+- **v0.4.0** — foundation and reliability ✅
+- **v0.5.0** — intelligence and context (compaction, better retrieval) ✅
+- **v0.6.0** — automation (orchestration, recovery receipts, observability) ✅
+- **v0.7.0** — voice ✅ (Termux + native Android bridge)
+- **v0.8.0–0.9.0** — Android integration and Liquid Glass UI ✅
+- **v1.0.0-rc1** — integrated personal assistant (current release candidate)
+- **v1.0.0** — stable launch after device testing and a tagged release
 
 ## Known limitations
 
 - Offline LLM operation requires a local Ollama-compatible server; no model is bundled.
-- Voice depends on Termux API commands, not native Android speech APIs.
-- No native Android UI yet.
-- Full multi-agent orchestration is not implemented.
+- CLI voice depends on Termux API commands; the Android shell uses system speech APIs.
+- The Android shell is a WebView around the local web UI, not a fully native UI.
+- Autonomous multi-agent loops beyond the bounded orchestrator are not implemented.
 - Licensed under Apache-2.0 (see `LICENSE`).

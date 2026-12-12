@@ -65,7 +65,6 @@ from automation.safety import PROJECT_ROOT
 from automation.task_manager import (
     add_task,
     heartbeat_task,
-    list_tasks,
     update_task,
     _task_file_lock,
     TASK_FILE as DEFAULT_TASK_FILE,
