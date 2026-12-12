@@ -45,25 +45,35 @@ def index_html() -> str:
 
 
 def status_payload() -> dict:
-    return {
-        "version": __version__,
-        "release": "Liquid Glass Beta",
-        "providers": dev.available_providers(),
-        "provider_status": dev.provider_status(),
-        "counts": {
+    try:
+        counts = {
             "jobs": len(dev.list_jobs()),
             "tasks": len(dev.list_tasks()),
             "workers": len(dev.list_workers()),
-        },
-        "divergences": {
+        }
+        divergences = {
             "tasks": dev.task_divergences(),
             "jobs": dev.job_divergences(),
-        },
+        }
+        state_error = None
+    except (ValueError, OSError) as error:
+        # Corrupt runtime state must not take the whole UI offline.
+        counts = {"jobs": 0, "tasks": 0, "workers": 0}
+        divergences = {"tasks": [], "jobs": []}
+        state_error = str(error)[:300]
+    return {
+        "version": __version__,
+        "release": "Liquid Glass",
+        "providers": dev.available_providers(),
+        "provider_status": dev.provider_status(),
+        "counts": counts,
+        "divergences": divergences,
+        "state_error": state_error,
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ASH/0.9"
+    server_version = f"ASH/{__version__}"
 
     def log_message(self, format, *args):  # noqa: A002 - stdlib signature
         """Keep the terminal clean; the UI does not need request logs."""
@@ -266,4 +276,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def create_server(host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
     """Create a loopback-only server; port 0 picks a free port for tests."""
+    if host not in ALLOWED_HOSTS:
+        raise ValueError(
+            f"ASH only binds to loopback ({', '.join(sorted(ALLOWED_HOSTS))}); got {host!r}"
+        )
     return ThreadingHTTPServer((host, port), Handler)

@@ -18,7 +18,13 @@ Keep the server loopback-only.
 | `GET` | `/api/tasks` | Persistent task records |
 | `GET` | `/api/jobs` | Development job records |
 | `GET` | `/api/proposals` | Proposal files and their approval state |
+| `GET` | `/api/proposals/content?file=<path>` | Bounded source of one proposal (path/symlink checked; 20k chars max) |
 | `POST` | `/api/proposals/decide` | Record an approval decision after syntax checking; body has `file` and `decision` (`approved` or `rejected`) |
+| `POST` | `/api/tasks` | Create a task; JSON body: `{"title":"...","description":"..."}` (title required, max 200 chars) |
+
+`/api/status` never fails on corrupt runtime state: it returns zeroed counts
+plus a `state_error` string instead of taking the UI offline. The server
+refuses to bind to any non-loopback host.
 
 Requests are capped at 16 KB. POST requests require `Content-Type:
 application/json`; invalid bodies and cross-origin requests receive an error

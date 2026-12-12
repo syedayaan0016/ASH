@@ -225,7 +225,10 @@
       personal_memory_used: 'Personal memory',
       dynamic_context_used: 'Dynamic context',
       follow_up: 'Follow-up',
-      voice_mode: 'Voice mode'
+      voice_mode: 'Voice mode',
+      compaction_dropped: 'Compacted exchanges',
+      compaction_tokens_before: 'Tokens before',
+      compaction_tokens_after: 'Tokens after'
     };
     Object.keys(labels).forEach((key) => {
       const row = document.createElement('div');
@@ -364,6 +367,8 @@
         toggle.textContent = `Personal memory ${memory.enabled ? 'on' : 'off'} · tap to ${memory.enabled ? 'disable' : 'enable'}`;
       }
       if ($('workspaceMemories')) renderWorkspaceMemories(memory.items || [], $('memorySearch')?.value || '');
+      // A successful refresh after an outage must not leave the orb offline.
+      if ($('assistantOrb')?.dataset.state === 'offline') setOrb('idle', 'ASH is ready');
     } catch (error) {
       $('networkStatus').textContent = 'Offline / service unavailable';
       setOrb('offline', 'ASH service is unavailable');
@@ -425,7 +430,7 @@
     const recognition = new Recognition(); recognition.lang = navigator.language || 'en-US'; recognition.interimResults = false;
     window.ashVoiceMode = true; setOrb('listening', 'Listening…'); $('voice').disabled = true;
     recognition.onresult = (event) => { $('input').value = event.results[0][0].transcript; $('composer').requestSubmit(); };
-    recognition.onerror = () => { setOrb('error', 'Voice input failed'); addMessage('ash', 'Voice input failed. Check microphone permission or type your message.'); };
+    recognition.onerror = () => { window.ashVoiceMode = false; setOrb('error', 'Voice input failed'); addMessage('ash', 'Voice input failed. Check microphone permission or type your message.'); };
     recognition.onend = () => { $('voice').disabled = false; if (!$('composer').classList.contains('busy')) setOrb('idle', 'ASH is ready'); };
     try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); }
   });

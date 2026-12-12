@@ -3,8 +3,14 @@ import os
 import shutil
 import tempfile
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None
 
 from automation.safety import (
     PROJECT_ROOT,
@@ -119,6 +125,22 @@ def _save_state(path, state):
             os.unlink(temporary)
 
 
+@contextmanager
+def _state_lock(path):
+    """Serialize approval-state read-modify-write across threads/processes."""
+    lock_path = Path(str(path) + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:  # pragma: no cover - non-POSIX
+        yield
+        return
+    with lock_path.open("w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def decide_proposal(relative_path, decision, state_path=None):
     if decision not in {"approved", "rejected"}:
         raise ValueError("Decision must be approved or rejected.")
@@ -133,16 +155,18 @@ def decide_proposal(relative_path, decision, state_path=None):
             )
 
     target = _resolve_state_path(state_path)
-    state = _load_state(target)
 
-    key = str(proposal.relative_to(PROJECT_ROOT))
+    with _state_lock(target):
+        state = _load_state(target)
 
-    state[key] = {
-        "decision": decision,
-        "syntax_checked": True,
-    }
+        key = str(proposal.relative_to(PROJECT_ROOT))
 
-    _save_state(target, state)
+        state[key] = {
+            "decision": decision,
+            "syntax_checked": True,
+        }
+
+        _save_state(target, state)
 
     return state[key]
 

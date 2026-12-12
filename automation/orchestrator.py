@@ -66,8 +66,13 @@ def _default_reviewer(step, code, provider):
     reply = _llm_chat(role_messages(REVIEWER, prompt), provider=provider)
     verdict = extract_json(reply)
     if not isinstance(verdict, dict) or "approved" not in verdict:
-        # A reviewer that answers badly must never block a human decision.
-        return {"approved": True, "notes": "reviewer reply was not JSON; skipped"}
+        # Never let a malformed reviewer reply silently pass as a clean
+        # review: keep the human gate, but mark the review as skipped.
+        return {
+            "approved": True,
+            "notes": "reviewer reply was not JSON; review skipped",
+            "skipped": True,
+        }
     return {
         "approved": bool(verdict.get("approved")),
         "notes": str(verdict.get("notes") or "")[:500],
@@ -116,7 +121,7 @@ def run_orchestration(title, description="", *, max_steps=3, workers=None,
 
     Returns a report dict; nothing is ever executed or auto-approved.
     """
-    planner = planner or plan_task
+    planner = planner or (lambda t, d: plan_task(t, d, provider=provider))
     drafter = drafter or _default_drafter
     reviewer = reviewer or _default_reviewer
     review = _review_enabled() if review is None else bool(review)
@@ -155,11 +160,11 @@ def run_orchestration(title, description="", *, max_steps=3, workers=None,
             record["status"] = "draft_failed"
             continue
 
-        task = create_development_task(
-            step.get("title", title), step.get("description", description),
-        )
-        record["task_id"] = task["id"]
         try:
+            task = create_development_task(
+                step.get("title", title), step.get("description", description),
+            )
+            record["task_id"] = task["id"]
             update_task(task["id"], "in_progress")
 
             filename = step.get("filename")
@@ -193,10 +198,11 @@ def run_orchestration(title, description="", *, max_steps=3, workers=None,
             record["status"] = "failed"
             record["error"] = sanitize_error(error)
             logger.warning("Orchestration step failed: %s", record["error"])
-            try:
-                update_task(task["id"], "blocked")
-            except ValueError:
-                pass
+            if record["task_id"]:
+                try:
+                    update_task(record["task_id"], "blocked")
+                except ValueError:
+                    pass
 
     statuses = [step["status"] for step in report["steps"]]
     if all(status == "awaiting_approval" for status in statuses):

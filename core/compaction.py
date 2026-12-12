@@ -30,6 +30,17 @@ def messages_tokens(messages):
     return sum(estimate_tokens(m.get("content", "")) for m in messages)
 
 
+def context_budget(default=DEFAULT_MAX_TOKENS):
+    """Parse ASH_CONTEXT_BUDGET safely; junk values fall back to the default."""
+    raw = os.getenv("ASH_CONTEXT_BUDGET")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return max(200, int(str(raw).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
 def _first_sentence(text, limit=160):
     clean = " ".join(str(text).split())
     if not clean:
@@ -72,18 +83,21 @@ def summarize_exchanges(exchanges, max_chars=MAX_SUMMARY_CHARS):
 
 
 def compact_history(messages, max_tokens=None, keep_recent=2):
-    """Compact a message list to a token budget.
+    """Compact a message list toward a token budget.
 
-    Returns a dict with the kept messages, an optional summary of dropped
-    older exchanges, and counts for the UI trace. Recent exchanges are
-    always kept whole; older ones are summarized oldest-first.
+    Contract: the newest exchange is always kept whole in order, so a single
+    oversized exchange can still exceed the budget (never split a user turn
+    from its reply). Older exchanges are summarized, and extra kept
+    exchanges are folded into that summary when the budget would otherwise
+    be exceeded. Returns a dict with the kept messages, an optional summary
+    of dropped older exchanges, and counts for the UI trace.
     """
     if max_tokens is None:
-        try:
-            max_tokens = int(os.getenv("ASH_CONTEXT_BUDGET", DEFAULT_MAX_TOKENS))
-        except ValueError:
-            max_tokens = DEFAULT_MAX_TOKENS
-    max_tokens = max(200, max_tokens)
+        max_tokens = context_budget()
+    try:
+        max_tokens = max(200, int(max_tokens))
+    except (TypeError, ValueError):
+        max_tokens = DEFAULT_MAX_TOKENS
 
     clean = [
         m for m in (messages or [])
@@ -110,7 +124,6 @@ def compact_history(messages, max_tokens=None, keep_recent=2):
 
     # Drop oldest exchanges until the kept tail fits the budget.
     kept = list(recent)
-    dropped = []
     while older:
         candidate = older[-1:] + kept
         candidate_messages = [m for ex in candidate for m in ex]
@@ -119,6 +132,12 @@ def compact_history(messages, max_tokens=None, keep_recent=2):
             older = older[:-1]
         else:
             break
+
+    # If the kept tail alone is still too large, fold its oldest exchanges
+    # into the summary (never below the newest exchange).
+    while len(kept) > 1 and messages_tokens([m for ex in kept for m in ex]) > max_tokens:
+        older.append(kept.pop(0))
+
     dropped = older
 
     kept_messages = [m.copy() for ex in kept for m in ex]

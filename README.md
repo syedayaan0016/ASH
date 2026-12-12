@@ -1,7 +1,7 @@
 # ASH — Autonomous Smart Helper
 
 A privacy-conscious, Android-oriented personal AI assistant built in Python.
-Current release: **v0.9.0 — Liquid Glass** — a local, zero-dependency web
+Current release: **v1.0.0-rc1 — Liquid Glass** — a local, zero-dependency web
 interface on top of the v0.4.0 reliability foundation.
 
 > This repository is Python-first. It is not yet a native Android application.
@@ -26,7 +26,7 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, temporary chat history, memory controls/search, live agent/task/job views, and proposal review. API data is never cached; the app shell is available offline. A native Android shell (`android/`) adds system speech recognition and text-to-speech.
 - **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|demo`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 259 passing with no warnings (current local run).
+- **Tests:** `python -m pytest -q` — 267 passing with no warnings (current local run).
 
 ## Quick start
 

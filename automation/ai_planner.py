@@ -34,7 +34,7 @@ def ask_groq(prompt):
     return ask_llm(prompt, provider="groq")
 
 
-def plan_task(title, description=""):
+def plan_task(title, description="", provider=None):
     """Ask the best available provider for a structured development plan.
 
     Returns a list of step dictionaries: {title, description, filename?}.
@@ -62,7 +62,7 @@ def plan_task(title, description=""):
     ]
 
     try:
-        reply = _llm_chat(messages)
+        reply = _llm_chat(messages, provider=provider)
     except Exception as error:  # noqa: BLE001
         logger.warning("Planner LLM call failed: %s", sanitize_error(error))
         reply = ""

@@ -16,10 +16,12 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.util.Locale
 
 /**
@@ -62,14 +64,30 @@ class MainActivity : Activity(), RecognitionListener {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                return if (url.startsWith("http://127.0.0.1:8765") ||
-                    url.startsWith("http://localhost:8765")) {
+                return if (isLoopback(url)) {
                     false
                 } else {
                     // Never open arbitrary links inside the trusted local shell.
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     true
                 }
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                // Defense in depth: even a compromised page cannot pull
+                // non-loopback content (iframes, scripts, beacons) into the
+                // WebView that owns the ASHNative bridge.
+                val url = request.url
+                val scheme = url.scheme ?: ""
+                if ((scheme == "http" || scheme == "https") && !isLoopback(url.toString())) {
+                    return WebResourceResponse(
+                        "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+                return null
             }
 
             override fun onReceivedError(
@@ -95,6 +113,27 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
+    override fun onPause() {
+        webView.onPause()
+        tts?.stop()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        webView.restoreState(savedInstanceState)
+    }
+
     override fun onDestroy() {
         recognizer?.destroy()
         tts?.shutdown()
@@ -109,14 +148,20 @@ class MainActivity : Activity(), RecognitionListener {
 
     // ---------- Native bridge exposed to the ASH web UI ----------
     inner class Bridge {
-        @JavascriptInterface
-        fun platform(): String = "android"
+        private fun trusted(): Boolean = isLoopback(webView.url ?: "")
 
         @JavascriptInterface
-        fun startVoiceInput(): Boolean = runOnUiThreadToMain { startListening() }
+        fun platform(): String = if (trusted()) "android" else ""
+
+        @JavascriptInterface
+        fun startVoiceInput(): Boolean {
+            if (!trusted()) return false
+            return runOnUiThreadToMain { startListening() }
+        }
 
         @JavascriptInterface
         fun speak(text: String) {
+            if (!trusted()) return
             runOnUiThread {
                 if (ttsReady && text.isNotBlank()) {
                     tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ash-reply")
@@ -126,11 +171,13 @@ class MainActivity : Activity(), RecognitionListener {
 
         @JavascriptInterface
         fun stopSpeaking() {
+            if (!trusted()) return
             runOnUiThread { tts?.stop() }
         }
 
         @JavascriptInterface
         fun reloadAsh() {
+            if (!trusted()) return
             runOnUiThread { webView.loadUrl(ashUrl) }
         }
     }
@@ -213,5 +260,14 @@ class MainActivity : Activity(), RecognitionListener {
 
     companion object {
         private const val MIC_REQUEST = 7
+        private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
+
+        private fun isLoopback(url: String): Boolean {
+            if (url.startsWith("file:///android_asset/")) return true
+            val parsed = Uri.parse(url)
+            val scheme = parsed.scheme ?: return false
+            return (scheme == "http" || scheme == "https") &&
+                LOOPBACK_HOSTS.contains(parsed.host)
+        }
     }
 }

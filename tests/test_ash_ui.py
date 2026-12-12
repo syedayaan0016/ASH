@@ -17,7 +17,7 @@ from core import __version__
 def test_status_payload_is_machine_readable():
     payload = server.status_payload()
     assert payload["version"] == __version__
-    assert payload["release"] == "Liquid Glass Beta"
+    assert payload["release"] == "Liquid Glass"
     assert set(payload["counts"]) == {"jobs", "tasks", "workers"}
     assert set(payload["divergences"]) == {"tasks", "jobs"}
 
@@ -252,3 +252,54 @@ def test_app_js_is_served():
     assert status == 200
     assert headers["Content-Type"].startswith("application/javascript")
     assert b"serviceWorker" in body
+
+
+def test_proposal_content_and_decision_endpoints(tmp_path):
+    import automation.approval as approval
+    proposal_dir = approval.PROPOSAL_ROOT
+    proposal_dir.mkdir(parents=True, exist_ok=True)
+    proposal = proposal_dir / "endpoint_probe.py"
+    proposal.write_text("def probe():\n    return 1\n", encoding="utf-8")
+    relative = str(proposal.relative_to(approval.PROJECT_ROOT))
+
+    with running_server() as port:
+        status, _, body = request(port, "GET", f"/api/proposals/content?file={relative}")
+        assert status == 200
+        assert "def probe" in json.loads(body)["content"]
+
+        # Traversal and absolute paths must never be served.
+        for bad in ("../../etc/passwd", "/etc/passwd", "automation/nope.py"):
+            status, _, _ = request(port, "GET", f"/api/proposals/content?file={bad}")
+            assert status == 400
+
+        status, _, body = request(
+            port, "POST", "/api/proposals/decide",
+            body=json.dumps({"file": relative, "decision": "rejected"}),
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+        )
+        assert status == 200
+        assert json.loads(body)["decision"]["decision"] == "rejected"
+
+        status, _, _ = request(
+            port, "POST", "/api/proposals/decide",
+            body=json.dumps({"file": relative, "decision": "maybe"}),
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+        )
+        assert status == 400
+
+
+def test_server_refuses_non_loopback_bind():
+    import pytest
+    for host in ("0.0.0.0", "192.168.1.5", "example.com"):
+        with pytest.raises(ValueError):
+            server.create_server(host, 0)
+
+
+def test_status_payload_survives_corrupt_state(monkeypatch):
+    def broken():
+        raise ValueError("Task state is unreadable or invalid.")
+
+    monkeypatch.setattr(server.dev, "list_tasks", broken)
+    payload = server.status_payload()
+    assert payload["counts"]["tasks"] == 0
+    assert "unreadable" in payload["state_error"]

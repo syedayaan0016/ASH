@@ -1,8 +1,13 @@
 # ASH changelog
 
-## Unreleased
+## 1.0.0-rc1 — 2026-12-12
 
+- Release identity: version 1.0.0-rc1 in `core`, `pyproject.toml` and the UI.
 - License: the project is now Apache-2.0 (`LICENSE`, `pyproject.toml`).
+- Native Android shell (`android/`, Kotlin WebView): hosts the local UI,
+  bridges system speech recognition and text-to-speech as `window.ASHNative`,
+  allows cleartext for loopback only and blocks non-loopback WebView
+  requests. Debug APK built and verified on this device.
 - Multi-agent orchestration: `automation/agents.py` defines planner, coder,
   reviewer and tester roles; `automation/orchestrator.py` plans a task,
   drafts steps with bounded parallel workers (default 1, max 3 via
@@ -11,12 +16,18 @@
   proposal for human approval. Nothing is executed or auto-approved.
   New CLI: `python dev.py orchestrate "task" [--steps N] [--workers N]
   [--review] [--provider P]`.
-- Context compaction: `core/compaction.py` enforces a token budget on the
+- Context compaction: `core/compaction.py` targets a token budget for the
   assembled history (`ASH_CONTEXT_BUDGET`, default 2000 tokens). Newest
-  exchanges stay verbatim, older ones become a short deterministic summary
-  (fully offline, no model call), and a user turn is never split from its
-  reply. The summary is injected as reference data, not instructions, and the
-  UI trace reports dropped exchanges and before/after token estimates.
+  exchanges stay verbatim (the single newest exchange is never split, so it
+  can exceed the budget alone), older ones become a short deterministic
+  summary (fully offline, no model call). The summary is injected as
+  reference data, not instructions, and the trace reports dropped exchanges
+  and before/after token estimates. A malformed `ASH_CONTEXT_BUDGET` falls
+  back to the default instead of crashing chat.
+- Approval state: decisions are serialized with a file lock, so concurrent
+  web/CLI decisions cannot lose an update.
+- Web interface: refuses non-loopback binds; `/api/status` degrades to an
+  error field on corrupt runtime state instead of taking the UI offline.
 - Providers: the Gemini model name and key are URL-encoded in the request
   URL, so custom model ids with spaces or slashes cannot corrupt the path.
 - Memory portability: `/memory export [path]` and `/memory import <path>` with
@@ -31,7 +42,7 @@
   protection), same-origin Origin check and required JSON content type on
   POST, strict Content-Security-Policy with the inline script moved to
   `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
-- Tests: 259 passed, 1 known warning.
+- Tests: 267 passed.
 
 ## 0.9.0 Liquid Glass — 2026-12-11
 

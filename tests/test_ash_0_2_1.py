@@ -108,6 +108,16 @@ def test_assistant_success_saves_memory(tmp_path):
     assert msgs[0]["role"] == "user" and msgs[1]["content"] == "Hello there"
 
 
+def test_assistant_survives_malformed_context_budget(tmp_path, monkeypatch):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    monkeypatch.setenv("ASH_CONTEXT_BUDGET", "junk")
+    with patch("core.assistant.llm_chat", return_value="still here"):
+        assert ca.chat("hello") == "still here"
+
+
 def test_assistant_compacts_long_history_into_system_prompt(tmp_path, monkeypatch):
     mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
     ca.MEMORY = str(mem_file)

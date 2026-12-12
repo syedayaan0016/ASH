@@ -28,7 +28,7 @@ from core.context import (
     voice_context_instruction
 )
 from core.relevance import select_relevant_history
-from core.compaction import compact_history, estimate_tokens
+from core.compaction import compact_history, context_budget, estimate_tokens
 from core.conversation import is_likely_follow_up
 
 # Transitional import of the shared provider router (see architecture notes).
@@ -311,7 +311,7 @@ def chat(question, input_mode="text"):
     # Structured context compaction: keep the newest exchanges verbatim and
     # replace older ones with a short deterministic summary when the prompt
     # would exceed the budget. The summary is reference data, not instructions.
-    budget = int(os.getenv("ASH_CONTEXT_BUDGET", "2000") or 2000)
+    budget = context_budget()
     reserve = estimate_tokens(system_prompt) + estimate_tokens(question)
     compacted = compact_history(history, max_tokens=max(200, budget - reserve))
     history = compacted["messages"]

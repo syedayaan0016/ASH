@@ -113,3 +113,39 @@ def test_compaction_is_deterministic():
     first = compact_history(messages, max_tokens=200)
     second = compact_history(messages, max_tokens=200)
     assert first == second
+
+
+def test_context_budget_parsing_is_safe(monkeypatch):
+    from core.compaction import context_budget
+    monkeypatch.delenv("ASH_CONTEXT_BUDGET", raising=False)
+    assert context_budget() == 2000
+    monkeypatch.setenv("ASH_CONTEXT_BUDGET", "junk")
+    assert context_budget() == 2000
+    monkeypatch.setenv("ASH_CONTEXT_BUDGET", "1500")
+    assert context_budget() == 1500
+    monkeypatch.setenv("ASH_CONTEXT_BUDGET", "1")
+    assert context_budget() == 200
+
+
+def test_oversized_newest_exchange_is_kept_whole_and_documented():
+    # Contract: the newest exchange is never split, so it may exceed the
+    # budget on its own. Everything else must have been dropped/summarized.
+    messages = exchange("u" * 4000, "a" * 4000)
+    result = compact_history(messages, max_tokens=200, keep_recent=2)
+    assert [m["role"] for m in result["messages"]] == ["user", "assistant"]
+    assert result["estimated_tokens_after"] > 200
+
+
+def test_extra_kept_exchange_is_folded_into_summary():
+    old_small = exchange("old decision about cache", "we chose sqlite")
+    big_recent = exchange("r" * 400, "s" * 400)
+    result = compact_history(old_small + big_recent, max_tokens=200, keep_recent=2)
+    # The older exchange no longer stays verbatim; it is summarized instead.
+    assert result["dropped_exchanges"] == 1
+    assert all("old decision" not in m["content"] for m in result["messages"])
+
+
+def test_invalid_max_tokens_falls_back_to_default():
+    messages = exchange("q" * 100, "a" * 100)
+    result = compact_history(messages, max_tokens="junk")
+    assert result["messages"] == messages
