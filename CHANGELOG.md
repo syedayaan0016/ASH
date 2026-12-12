@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- License: the project is now Apache-2.0 (`LICENSE`, `pyproject.toml`).
 - Multi-agent orchestration: `automation/agents.py` defines planner, coder,
   reviewer and tester roles; `automation/orchestrator.py` plans a task,
   drafts steps with bounded parallel workers (default 1, max 3 via

@@ -83,4 +83,4 @@ Details: `docs/ARCHITECTURE.md`.
 - Voice depends on Termux API commands, not native Android speech APIs.
 - No native Android UI yet.
 - Full multi-agent orchestration is not implemented.
-- This repository has no license file; treat it as personal/private until one is added.
+- Licensed under Apache-2.0 (see `LICENSE`).
