@@ -1,6 +1,6 @@
 # ASH changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-13
 
 - Razorpay real provider (TEST MODE): Orders API with server-side order
   creation, dedicated Checkout page with isolated CSP, server-side payment
