@@ -363,6 +363,11 @@
           <option value="1024x1536">1024 × 1536</option>
           <option value="1536x1024">1536 × 1024</option>
         </select>
+        <select id="imageProvider" aria-label="Image provider" style="margin-top:8px">
+          <option value="openai">OpenAI (paid)</option>
+          <option value="cloudflare">Cloudflare (free daily)</option>
+          <option value="pollinations">Pollinations (best effort)</option>
+        </select>
         <button id="imageGenerate" class="ghost" style="margin-top:8px">Generate image</button>
         <img id="imageResult" alt="Generated image" hidden>
         <div id="imageStatus" class="note"></div>

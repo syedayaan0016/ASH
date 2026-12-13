@@ -80,7 +80,9 @@ def test_capabilities_endpoint_never_exposes_key(running, monkeypatch):
     assert status == 200
     assert b"sk-secret" not in body
     data = json.loads(body)
-    assert [item["id"] for item in data["image_generation"]] == ["openai"]
+    assert [item["id"] for item in data["image_generation"]] == [
+        "openai", "cloudflare", "pollinations", "gemini",
+    ]
 
 
 def test_image_generation_endpoint_mocked(running, monkeypatch):

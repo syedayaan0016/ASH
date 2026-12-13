@@ -550,6 +550,7 @@
         body: JSON.stringify({
           prompt: $('imagePrompt').value,
           size: $('imageSize').value,
+          provider: $('imageProvider').value,
           confirm: true
         })
       });

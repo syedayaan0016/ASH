@@ -52,8 +52,18 @@ to the existing `config/identity.json` personality.
 ## Image generation
 
 ASH advertises image generation **only** for providers with a real adapter.
-`get_post /api/capabilities` reports capability and key status; today only
-OpenAI Images is listed, with `image_generation: true` and `cost: paid`.
+`GET /api/capabilities` reports capability, cost and key status for four
+backends, selected with `ASH_IMAGE_PROVIDER`:
+
+| Provider | Key | Cost |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | paid |
+| `cloudflare` | `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` | free daily quota |
+| `pollinations` | none | free best-effort (45s interval) |
+| `gemini` | `GEMINI_API_KEY` | free tier with quota |
+
+Free backends send prompts to their third-party services; do not use them for
+private content. ASH never claims a backend supports something it does not.
 
 Setup for TEST:
 
@@ -77,7 +87,7 @@ All provider content rules remain in force; ASH does not bypass them.
 
 ## Verification
 
-`python -m pytest -q` → 337 tests (all image tests mocked; no paid calls).
+`python -m pytest -q` → 351 tests (all image tests mocked; no paid calls).
 `bash scripts/launch_check.sh` → PASS.
 
 After adding a real `OPENAI_API_KEY`, one small paid test may be run with

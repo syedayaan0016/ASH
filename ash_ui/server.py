@@ -318,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, public_profile())
         elif path.startswith("/generated/"):
             name = path.rsplit("/", 1)[-1]
-            if not name or "/" in name or ".." in name or not name.endswith(".png"):
+            if not name or "/" in name or ".." in name or not name.endswith((".png", ".jpg", ".jpeg")):
                 self._json(400, {"error": "invalid image name"})
                 return
             from providers.images import OUTPUT_DIR
@@ -331,7 +331,8 @@ class Handler(BaseHTTPRequestHandler):
             if not target.is_file():
                 self._json(404, {"error": "image not found"})
                 return
-            self._send(200, target.read_bytes(), "image/png")
+            content_type = "image/jpeg" if name.lower().endswith((".jpg", ".jpeg")) else "image/png"
+            self._send(200, target.read_bytes(), content_type)
         elif path == "/api/payments/status":
             from payments.ledger import list_events
             from payments.orders import get_order, order_events
@@ -541,8 +542,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             prompt = payload.get("prompt")
             size = payload.get("size", "1024x1024")
+            provider = payload.get("provider")
             try:
-                result = generate_image(prompt, size=size)
+                result = generate_image(prompt, size=size, provider=provider)
             except (ImageError, ValueError) as error:
                 self._json(400, {"error": str(error)[:300]})
                 return

@@ -21,10 +21,47 @@ CAPABILITIES = {
             "locally and never sent to third parties by ASH."
         ),
     },
+    "cloudflare": {
+        "name": "Cloudflare Workers AI",
+        "chat": False,
+        "image_generation": True,
+        "requires_key": "CLOUDFLARE_API_TOKEN",
+        "cost": "free daily quota (10,000 Neurons)",
+        "sizes": ("512x512", "768x768", "1024x1024"),
+        "model_env": "",
+        "limitations": (
+            "FLUX.1-schnell on Cloudflare's free daily Neuron allowance; "
+            "prompts are sent to Cloudflare. Requires Account ID + API token."
+        ),
+    },
+    "pollinations": {
+        "name": "Pollinations classic",
+        "chat": False,
+        "image_generation": True,
+        "requires_key": "",
+        "cost": "free best-effort",
+        "sizes": ("512x512", "768x768"),
+        "model_env": "",
+        "limitations": (
+            "Legacy no-key GET endpoint; one request per 45 seconds, "
+            "watermarked JPEG, no uptime guarantee. Do not rely on it."
+        ),
+    },
     "groq": {"name": "Groq", "chat": True, "image_generation": False,
              "requires_key": "GROQ_API_KEY", "cost": "free tier"},
-    "gemini": {"name": "Gemini", "chat": True, "image_generation": False,
-               "requires_key": "GEMINI_API_KEY", "cost": "free tier"},
+    "gemini": {
+        "name": "Gemini image",
+        "chat": True,
+        "image_generation": True,
+        "requires_key": "GEMINI_API_KEY",
+        "cost": "free tier (quota)",
+        "sizes": ("1024x1024", "1024x1536", "1536x1024"),
+        "model_env": "GEMINI_IMAGE_MODEL",
+        "limitations": (
+            "Free-tier image generation with quota limits; prompts are sent "
+            "to Google. Uses GEMINI_API_KEY already configured for chat."
+        ),
+    },
     "anthropic": {"name": "Anthropic", "chat": True, "image_generation": False,
                   "requires_key": "ANTHROPIC_API_KEY", "cost": "paid"},
     "openrouter": {"name": "OpenRouter", "chat": True, "image_generation": False,
@@ -54,10 +91,13 @@ def image_providers():
         result.append({
             "id": provider,
             "name": info["name"],
-            "model": os.getenv(info.get("model_env", ""), "gpt-image-1") or "gpt-image-1",
+            "model": os.getenv(info.get("model_env", ""), "gpt-image-1") or "gpt-image-1"
+            if info.get("model_env") else "flux-1-schnell",
             "sizes": list(info["sizes"]),
             "cost": info["cost"],
             "key_configured": bool(os.getenv(key_name, "").strip()) if key_name else True,
+            "account_configured": bool(os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip())
+            if provider == "cloudflare" else True,
             "limitations": info["limitations"],
         })
     return result
