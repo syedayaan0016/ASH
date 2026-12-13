@@ -3,6 +3,7 @@ package com.antigem.ashnative
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -179,6 +180,27 @@ class MainActivity : Activity(), RecognitionListener {
         fun reloadAsh() {
             if (!trusted()) return
             runOnUiThread { webView.loadUrl(ashUrl) }
+        }
+
+        @JavascriptInterface
+        fun openCheckout(url: String): Boolean {
+            if (!trusted() || !isLoopback(url)) return false
+            val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+            try {
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        opened.set(true)
+                    } catch (error: ActivityNotFoundException) {
+                        opened.set(false)
+                    } catch (error: SecurityException) {
+                        opened.set(false)
+                    }
+                }
+            } catch (error: Exception) {
+                return false
+            }
+            return opened.get()
         }
     }
 

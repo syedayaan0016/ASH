@@ -6,6 +6,7 @@ The UI is served from ``ash_ui/web/index.html`` with stdlib ``http.server``.
 from __future__ import annotations
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse, urlsplit
@@ -38,6 +39,79 @@ def _hostname(value: str) -> str:
     except ValueError:
         return ""
 
+
+
+CHECKOUT_CSP = (
+    "default-src 'self'; script-src 'self' https://checkout.razorpay.com; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.razorpay.com; "
+    "connect-src 'self'; frame-src https://checkout.razorpay.com https://api.razorpay.com; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+def checkout_html(order: dict) -> str:
+    """Dedicated page for Razorpay Checkout.
+
+    This is the ONLY page allowed to load the provider script; the main
+    Liquid Glass UI keeps its strict ``script-src 'self'`` policy.
+    """
+    safe = json.dumps(order).replace("<", "\\u003c")
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASH Pay</title>
+<style>
+ body{margin:0;min-height:100vh;display:grid;place-items:center;background:#050b14;
+ color:#e8f1ff;font:16px/1.5 system-ui,sans-serif;padding:20px}
+ .card{max-width:420px;width:100%;padding:28px;border-radius:22px;
+ background:rgba(20,32,52,.6);border:1px solid rgba(90,170,255,.3);text-align:center}
+ button{min-height:48px;padding:0 28px;border-radius:999px;border:1px solid #5aaaff;
+ background:linear-gradient(180deg,#12365e,#0a1f36);color:#dcecff;font:600 16px inherit;cursor:pointer}
+ #status{margin-top:16px;color:#9fb4cf;min-height:24px}
+</style></head><body><main class="card">
+<h1>ASH Pay</h1><p id="amount"></p>
+<button id="pay" type="button">Pay with Razorpay</button>
+<div id="status">Opening secure checkout…</div>
+</main>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+const order = __ORDER__;
+document.getElementById('amount').textContent =
+  (order.amount_minor / 100).toFixed(2) + ' ' + order.currency;
+const status = document.getElementById('status');
+function fail(message) { status.textContent = message; }
+if (!window.Razorpay) { fail('Checkout could not load. Check your connection.'); }
+else {
+  const rzp = new Razorpay({
+    key: order.key_id,
+    amount: order.amount_minor,
+    currency: order.currency,
+    name: 'ASH',
+    description: 'Support ASH',
+    order_id: order.order_id,
+    theme: { color: '#2f81f7' },
+    handler: async (response) => {
+      status.textContent = 'Verifying payment…';
+      try {
+        const res = await fetch('/api/payments/verify', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            order_id: order.order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature
+          })
+        });
+        const data = await res.json();
+        status.textContent = res.ok ? 'Payment verified. Thank you!'
+                                    : (data.error || 'Verification failed.');
+      } catch (error) { status.textContent = 'Verification unavailable.'; }
+    }
+  });
+  document.getElementById('pay').addEventListener('click', () => rzp.open());
+  document.getElementById('pay').click();
+}
+</script></body></html>
+""".replace("__ORDER__", safe)
 
 
 def index_html() -> str:
@@ -75,10 +149,11 @@ def status_payload() -> dict:
 class Handler(BaseHTTPRequestHandler):
     server_version = f"ASH/{__version__}"
 
-    def log_message(self, format, *args):  # noqa: A002 - stdlib signature
+    def log_message(self, format, *args):
         """Keep the terminal clean; the UI does not need request logs."""
 
-    def _send(self, code: int, body, content_type: str):
+    def _send(self, code: int, body, content_type: str,
+              csp: str = CONTENT_SECURITY_POLICY):
         data = body.encode("utf-8") if isinstance(body, str) else bytes(body)
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -87,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
 
@@ -170,6 +245,37 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, (WEB_DIR / path.lstrip("/")).read_bytes(), "image/png")
         elif path == "/api/status":
             self._json(200, status_payload())
+        elif path == "/api/payments/config":
+            from payments.gateway import payment_config
+            try:
+                config = payment_config()
+                self._json(200, {
+                    "provider": config["provider"],
+                    "currency": config["currency"],
+                    "amount_minor": config["amount_minor"],
+                    "live": config["live"],
+                })
+            except Exception as error:
+                self._json(200, {"provider": "unavailable", "error": str(error)[:200]})
+        elif path == "/pay/razorpay":
+            from payments.orders import get_order
+            order_id = parse_qs(urlsplit(self.path).query).get("order", [""])[0]
+            order = get_order(order_id) if order_id else None
+            if order is None:
+                self._json(404, {"error": "unknown payment order"})
+            elif order["provider"] != "razorpay":
+                self._json(400, {"error": "not a Razorpay order"})
+            else:
+                from payments.gateway import payment_config
+                key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
+                checkout = {
+                    "order_id": order["order_id"],
+                    "amount_minor": order["amount_minor"],
+                    "currency": order["currency"],
+                    "key_id": key_id,
+                }
+                self._send(200, checkout_html(checkout), "text/html; charset=utf-8",
+                           csp=CHECKOUT_CSP)
         elif path == "/api/trace":
             self._json(200, dict(LAST_CONTEXT))
         elif path == "/api/memory":
@@ -213,6 +319,91 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"reply": "Invalid request."})
             return
 
+        if path == "/api/payments/order":
+            from payments.gateway import PaymentError, create_checkout, payment_config
+            from payments.orders import create_order_record
+            try:
+                config = payment_config()
+                if config["provider"] != "razorpay":
+                    self._json(400, {"error": "Razorpay is not the active provider."})
+                    return
+                session = create_checkout(
+                    config["amount_minor"], config["currency"], "ASH support",
+                    success_url=f"http://127.0.0.1:{self.server.server_port}/?paid=1",
+                )
+                create_order_record(
+                    session["order_id"], "razorpay",
+                    session["amount_minor"], session["currency"],
+                    receipt=session["receipt"],
+                )
+                self._json(200, {
+                    "provider": "razorpay",
+                    "order_id": session["order_id"],
+                    "url": session["url"],
+                    "amount_minor": session["amount_minor"],
+                    "currency": session["currency"],
+                    "live": session["live"],
+                })
+            except (PaymentError, ValueError) as error:
+                self._json(400, {"error": str(error)[:300]})
+            return
+
+        if path == "/api/payments/verify":
+            from payments.gateway import PaymentError
+            from payments.ledger import record_event
+            from payments.orders import confirm_paid, get_order
+            from payments.razorpay import (
+                fetch_payment,
+                reconcile_payment,
+                verify_payment_signature,
+            )
+            order_id = payload.get("order_id")
+            payment_id = payload.get("razorpay_payment_id")
+            signature = payload.get("razorpay_signature")
+            if not all(isinstance(value, str) and value.strip()
+                       for value in (order_id, payment_id, signature)):
+                self._json(400, {"error": "Missing payment verification fields."})
+                return
+            order = get_order(order_id) if order_id else None
+            if order is None or order["provider"] != "razorpay":
+                self._json(400, {"error": "Unknown payment order."})
+                return
+            try:
+                if not verify_payment_signature(order["order_id"], payment_id, signature):
+                    self._json(400, {"error": "Invalid payment signature."})
+                    return
+                # The browser callback is not authoritative: ask Razorpay for
+                # the payment before granting anything.
+                try:
+                    payment = fetch_payment(payment_id)
+                except PaymentError:
+                    self._json(503, {"error": "Payment status unavailable; retry."})
+                    return
+                if not reconcile_payment(payment):
+                    self._json(400, {"error": "Payment is not captured."})
+                    return
+                if (payment.get("amount") != order["amount_minor"]
+                        or str(payment.get("currency", "")).upper() != order["currency"]):
+                    self._json(400, {"error": "Payment does not match the order."})
+                    return
+                updated = confirm_paid(
+                    order["order_id"], payment_id,
+                    order["amount_minor"], order["currency"],
+                    detail="checkout callback verified",
+                )
+                record_event(
+                    f"verify_{payment_id}", "razorpay", "payment.verified",
+                    amount_minor=updated["amount_minor"], currency=updated["currency"],
+                    status="paid", order_id=updated["order_id"], payment_id=payment_id,
+                )
+                self._json(200, {
+                    "status": "paid", "order_id": updated["order_id"],
+                    "payment_id": payment_id,
+                })
+            except (PaymentError, ValueError) as error:
+                self._json(400, {"error": str(error)[:300]})
+            return
+
         if path == "/api/chat":
             message = payload.get("message")
             if not isinstance(message, str) or not message.strip():
@@ -221,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             message = message.strip()[:MAX_BODY]
             try:
                 reply = chat(message)
-            except Exception as error:  # noqa: BLE001 - UI must stay usable
+            except Exception as error:
                 reply = f"ASH could not complete that request: {type(error).__name__}"
             self._json(200, {"reply": reply})
             return

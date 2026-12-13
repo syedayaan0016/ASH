@@ -444,6 +444,28 @@
       $('composer').requestSubmit();
     }
   };
+  $('razorpayPay')?.addEventListener('click', async () => {
+    try {
+      const config = await api('/api/payments/config');
+      if (config.provider !== 'razorpay') {
+        addMessage('ash', 'Razorpay is not the active payment provider.');
+        return;
+      }
+      const order = await api('/api/payments/order', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+      });
+      const url = order.url.startsWith('/')
+        ? location.origin + order.url : order.url;
+      if (window.ASHNative && typeof window.ASHNative.openCheckout === 'function') {
+        if (!window.ASHNative.openCheckout(url)) addMessage('ash', 'Could not open the payment page.');
+      } else if (!window.open(url, '_blank')) {
+        location.href = url;
+      }
+    } catch (error) {
+      addMessage('ash', 'Payment error: ' + error.message);
+    }
+  });
+
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });

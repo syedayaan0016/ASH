@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import time
 import uuid
@@ -54,7 +55,7 @@ def is_live_mode():
 
 def _looks_live_key(provider, key):
     if provider == "stripe":
-        return key.startswith("sk_live_") or key.startswith("rk_live_")
+        return key.startswith(("sk_live_", "rk_live_"))
     if provider == "razorpay":
         return key.startswith("rzp_live_")
     return False
@@ -62,7 +63,7 @@ def _looks_live_key(provider, key):
 
 def _looks_test_key(provider, key):
     if provider == "stripe":
-        return key.startswith("sk_test_") or key.startswith("rk_test_")
+        return key.startswith(("sk_test_", "rk_test_"))
     if provider == "razorpay":
         return key.startswith("rzp_test_")
     return False
@@ -152,31 +153,20 @@ def create_checkout(amount_minor, currency, description,
         return {"provider": "stripe", "id": data.get("id", ""),
                 "url": data.get("url", ""), "live": is_live_mode()}
 
-    # razorpay
-    key_id = _env("RAZORPAY_KEY_ID")
-    key_secret = _env("RAZORPAY_KEY_SECRET")
-    _check_key_safety("razorpay", key_secret)
-    payload = {
-        "amount": amount_minor,
-        "currency": currency,
-        "description": description or "ASH support",
-        "callback_url": success_url,
-        "callback_method": "get",
+    # razorpay — Orders API via the dedicated adapter (no extra dependency).
+    from payments import razorpay as rzp
+
+    order = rzp.create_order(amount_minor, currency, description, receipt=None)
+    return {
+        "provider": "razorpay",
+        "id": order["order_id"],
+        "order_id": order["order_id"],
+        "receipt": order["receipt"],
+        "amount_minor": order["amount_minor"],
+        "currency": order["currency"],
+        "url": f"/pay/razorpay?order={order['order_id']}",
+        "live": order["live"],
     }
-    try:
-        response = requests.post(
-            RAZORPAY_API, json=payload,
-            auth=(key_id, key_secret), timeout=TIMEOUT,
-        )
-    except requests.RequestException as error:
-        raise PaymentError(sanitize(error)) from error
-    data = response.json() if response.content else {}
-    if response.status_code >= 400:
-        raise PaymentError(
-            "razorpay: " + sanitize(data.get("error", {}).get("description", "request failed"))
-        )
-    return {"provider": "razorpay", "id": data.get("id", ""),
-            "url": data.get("short_url", ""), "live": is_live_mode()}
 
 
 def _header(headers, name):
@@ -221,7 +211,19 @@ def verify_webhook(provider, payload, headers, now=None):
         if not signature:
             return False
         expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        if not hmac.compare_digest(expected, signature):
+            return False
+        # Razorpay does not put a timestamp in the signature header, but its
+        # payload carries `created_at`. Bound replay exposure to 5 minutes.
+        try:
+            created = json.loads(payload.decode("utf-8")).get("created_at")
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            return False
+        if isinstance(created, str) and created.isdigit():
+            created = int(created)
+        if not isinstance(created, int) or abs(now - created) > MAX_SKEW_SECONDS:
+            return False
+        return True
 
     if provider == "mock":
         secret = _env("ASH_MOCK_WEBHOOK_SECRET", "mock-secret")
