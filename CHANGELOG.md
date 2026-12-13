@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mobile UI: floating six-item tab bar with safe-area insets, a "More"
+  panel sheet that exposes every sidebar panel on the phone, screen
+  transitions, and keyboard-resizing viewport behaviour.
+
 ## 1.0.1 — 2026-12-13
 
 - Release identity: v1.0.1 at the Liquid Glass commit; tag v1.0.0 is

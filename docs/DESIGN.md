@@ -108,3 +108,14 @@ opaque surfaces (`.glass`, `--surface`, `--surface-2`) so text stays readable.
 `python -m pytest -q` reports 315 tests; `bash scripts/launch_check.sh` is
 PASS. Rollback: restore the four frontend files from Git and set the service
 worker cache back to `ash-beta-shell-v4`.
+
+## 2026-12-13b — Mobile navigation and panel sheet
+
+- Floating six-item tab bar below 860px with `env(safe-area-inset-bottom)`
+  padding; the desktop sidebar nav is hidden there.
+- The "More" tab opens the existing sidebar as a full-height panel sheet
+  (`body.panels-open`) instead of duplicating any UI. Every panel (trace,
+  pulse, memory, personality, image studio, payments) stays reachable.
+- `interactive-widget=resizes-content` keeps the composer visible when the
+  keyboard opens; screens animate in with a 180 ms transform/opacity and
+  respect `prefers-reduced-motion`.

@@ -90,7 +90,7 @@
   function showScreen(name) {
     const chat = document.querySelector('main.chat');
     const workspace = $('workspace');
-    document.querySelectorAll('.nav button').forEach((button) => {
+    document.querySelectorAll('[data-screen]').forEach((button) => {
       if (button.dataset.screen === name) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
@@ -459,7 +459,15 @@
   });
 
   $('refresh').addEventListener('click', refresh);
-  document.querySelectorAll('.nav button').forEach((button) => button.addEventListener('click', () => showScreen(button.dataset.screen)));
+  $('moreTab')?.addEventListener('click', () => {
+    const open = document.body.classList.toggle('panels-open');
+    $('moreTab').setAttribute('aria-expanded', String(open));
+  });
+  document.querySelectorAll('[data-screen]').forEach((button) => button.addEventListener('click', () => {
+    document.body.classList.remove('panels-open');
+    $('moreTab')?.setAttribute('aria-expanded', 'false');
+    showScreen(button.dataset.screen);
+  }));
   $('voice').addEventListener('click', () => {
     const nativeBridge = window.ASHNative;
     if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {

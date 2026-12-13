@@ -62,7 +62,8 @@ def test_responsive_and_performance_css():
     assert "@supports not" in html
     assert "blur(90px)" not in html
     assert not re.search(r"(?<![-\w])filter:\s*blur\(", html)
-    assert len(re.findall(r"animation:\s(?!none)", html)) <= 3
+    assert len(re.findall(r"animation:\s(?!none)", html)) <= 4
+    assert len(re.findall(r"animation:[^;]*infinite", html)) <= 2
 
 
 def test_agentic_navigation_and_live_screens_are_present():
@@ -286,6 +287,22 @@ def test_accessibility_labels_and_live_region():
     mobile = html.split("@media (max-width: 860px)", 1)[1]
     assert ".sidebar details" in mobile
     assert "#razorpayPay" in mobile
+
+
+def test_mobile_tabbar_and_safe_area():
+    html = server.index_html()
+    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'viewport-fit=cover' in html
+    assert 'class="tabbar lg-glass"' in html
+    assert html.count('data-screen="') >= 11
+    assert 'interactive-widget=resizes-content' in html
+    assert 'panels-open' in html and 'panels-open' in script
+    assert 'id="moreTab"' in html
+    assert "env(safe-area-inset-bottom" in html
+    assert ".sidebar .nav { display: none; }" in html
+    assert "screen-in" in html
+    # Both desktop nav and mobile tab bar drive the same screen switch.
+    assert "querySelectorAll('[data-screen]')" in script
 
 
 def test_local_api_requires_session_token():
