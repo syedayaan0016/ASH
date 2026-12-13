@@ -1,7 +1,7 @@
 # ASH — Autonomous Smart Helper
 
 A privacy-conscious, Android-oriented personal AI assistant built in Python.
-Current release: **v1.0.0 — Liquid Glass** — a local, zero-dependency web
+Current release: **v1.0.1 — Liquid Glass** — a local, zero-dependency web
 interface on top of the v0.4.0 reliability foundation.
 
 > This repository is Python-first. It is not yet a native Android application.
@@ -27,7 +27,7 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|payments|demo`.
 - **Payments (optional):** `payments/` — hosted Stripe/Razorpay checkout (no card data ever touches ASH), HMAC-verified webhooks, idempotent privacy-minimal ledger, loopback-only receiver, test keys enforced until `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 278 passing with no warnings (current local run).
+- **Tests:** `python -m pytest -q` — 337 passing (SAGE found 135 unclosed-DB ResourceWarnings; cleanup pending).
 
 ## Quick start
 

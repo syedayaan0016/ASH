@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ASH · Liquid Glass</title>
+<meta name="ash-token" content="__ASH_TOKEN__">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#03050d">
 <style>
@@ -37,6 +38,8 @@
     --shadow: 0 20px 56px rgba(24, 42, 84, 0.20);
   }
   * { box-sizing: border-box; }
+  .badge, .mini, .beta, .diff-card b { font-size: 12px; }
+  input, button, select { min-height: 44px; }
   html, body { height: 100%; margin: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -69,16 +72,25 @@
                 inset 1px 0 0 rgba(79, 195, 255, 0.24),
                 inset -1px 0 0 rgba(167, 139, 250, 0.16),
                 0 16px 40px rgba(0, 0, 0, 0.38);
-    backdrop-filter: blur(12px) saturate(155%) brightness(1.05);
-    -webkit-backdrop-filter: blur(12px) saturate(155%) brightness(1.05);
+    backdrop-filter: blur(12px) saturate(155%);
+    -webkit-backdrop-filter: blur(12px) saturate(155%);
   }
   /* Lens-like edge: thin specular highlight plus a faint RGB fringe. */
   .lg-glass::before {
     content: ""; position: absolute; inset: 0; border-radius: inherit;
     pointer-events: none;
-    background: linear-gradient(135deg, rgba(255,255,255,0.20), transparent 26%,
-                transparent 74%, rgba(167,139,250,0.10));
-    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+    background: conic-gradient(from 205deg, rgba(255,255,255,0.34),
+      rgba(79,195,255,0.10) 22%, transparent 48%, rgba(167,139,250,0.08) 72%,
+      rgba(255,255,255,0.22));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    padding: 1px;
+  }
+  /* Progressive refraction layer: edge lensing where the platform supports
+     SVG displacement backdrops; the masked rim above is the fallback. */
+  @supports (backdrop-filter: url(#ash-lens)) or (-webkit-backdrop-filter: url(#ash-lens)) {
+    .lg-glass { backdrop-filter: url(#ash-lens) blur(8px);
+      -webkit-backdrop-filter: url(#ash-lens) blur(8px); }
   }
   .sidebar { padding: 20px; display: flex; flex-direction: column; gap: 16px;
     overflow: auto; border-radius: 26px; }
@@ -111,6 +123,8 @@
     text-transform: uppercase; color: var(--muted); list-style: none; }
   .lg-panel > summary::-webkit-details-marker { display: none; }
   .lg-panel[open] > summary { color: var(--accent); margin-bottom: 8px; }
+  .lg-panel img { max-width: 100%; border-radius: 14px; margin-top: 8px; }
+  .lg-panel select { width: 100%; margin-top: 4px; }
   .memory-form { display: flex; flex-direction: column; gap: 8px; }
   input, textarea, button { font: inherit; color: var(--text);
     background: var(--surface-2); border: 1px solid var(--stroke);
@@ -234,7 +248,8 @@
     .sidebar { flex: 0 0 auto; flex-direction: row; align-items: center;
       gap: 6px; padding: 8px; overflow: hidden; border-radius: 22px; }
     .sidebar > * { flex: none; }
-    .sidebar > div:not(.brand), .sidebar .note, #themeToggle { display: none; }
+    .sidebar > div:not(.brand), .sidebar .note, #themeToggle,
+    .sidebar details, #razorpayPay { display: none; }
     .brand { gap: 6px; }
     .brand svg { width: 30px; height: 30px; }
     .brand h1 { font-size: 17px; letter-spacing: 1px; }
@@ -244,6 +259,7 @@
       text-align: center; font-size: 18px; border-radius: 999px; }
     .nav button span { display: none; }
     .chat, .workspace { flex: 1; min-height: 0; width: 100%; border-radius: 22px; }
+    .lg-glass { backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); contain: paint; }
     .chat-header { padding: 12px 14px; }
     .why { display: none; }
     .orb-wrap { padding: 8px 12px; margin: 0 8px 8px; }
@@ -257,6 +273,12 @@
 </style>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="ash-lens" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="1" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="6" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
   <div class="lg-backdrop one"></div>
   <div class="lg-backdrop two"></div>
   <div class="lg-backdrop three"></div>
@@ -310,10 +332,40 @@
       <details class="lg-panel" open>
         <summary>Memory garden</summary>
         <div class="memory-form" style="margin-top:10px">
-          <input id="memoryCommand" placeholder="on / list / add general text" maxlength="240">
+          <input id="memoryCommand" aria-label="Memory command" placeholder="on / list / add general text" maxlength="240">
           <button id="memorySend" class="ghost">Run memory command</button>
         </div>
         <div id="memoryItems" style="margin-top:10px"></div>
+      </details>
+
+      <details class="lg-panel">
+        <summary>Personality</summary>
+        <label class="note" for="personalityMode">Mode</label>
+        <select id="personalityMode" aria-label="Personality mode">
+          <option value="casual">Casual</option>
+          <option value="professional">Professional</option>
+          <option value="direct">Direct</option>
+          <option value="custom">Custom</option>
+        </select>
+        <input id="personalityTone" aria-label="Tone description" placeholder="Tone description" maxlength="300" style="margin-top:8px">
+        <label class="note" for="personalityProfanity" style="display:block;margin-top:8px">
+          <input id="personalityProfanity" type="checkbox"> Profanity permitted as style
+        </label>
+        <button id="personalitySave" class="ghost" style="margin-top:8px">Save personality</button>
+        <div id="personalityStatus" class="note"></div>
+      </details>
+
+      <details class="lg-panel">
+        <summary>Image studio</summary>
+        <input id="imagePrompt" aria-label="Image prompt" placeholder="Describe an image" maxlength="2000">
+        <select id="imageSize" aria-label="Image size" style="margin-top:8px">
+          <option value="1024x1024">1024 × 1024</option>
+          <option value="1024x1536">1024 × 1536</option>
+          <option value="1536x1024">1536 × 1024</option>
+        </select>
+        <button id="imageGenerate" class="ghost" style="margin-top:8px">Generate image</button>
+        <img id="imageResult" alt="Generated image" hidden>
+        <div id="imageStatus" class="note"></div>
       </details>
 
       <details class="lg-panel">
@@ -344,12 +396,12 @@
           <span class="orb-label" id="memoryStatus">Memory status unknown</span>
         </div>
       </div>
-      <div class="messages" id="messages">
+      <div class="messages" id="messages" role="log" aria-live="polite">
         <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
       </div>
       <form class="composer lg-glass" id="composer">
         <button type="button" id="voice" class="voice-button" aria-label="Start voice input">🎙</button>
-        <input id="input" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
+        <input id="input" aria-label="Message ASH" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
         <button type="submit" id="send">Send</button>
       </form>
     </main>

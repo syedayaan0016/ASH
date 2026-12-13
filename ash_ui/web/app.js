@@ -10,6 +10,12 @@
   document.body.classList.add(supportsGlass ? 'lg-enhanced' : 'lg-static');
 
   async function api(path, options) {
+    const token = document.querySelector('meta[name="ash-token"]')?.content;
+    if (token && options && options.headers) {
+      options.headers['X-ASH-Token'] = token;
+    } else if (token) {
+      options = { ...(options || {}), headers: { 'X-ASH-Token': token } };
+    }
     const response = await fetch(path, options);
     let data;
     try { data = await response.json(); }
@@ -162,6 +168,7 @@
           const node = card(item.title || item.name || item.id || item.file || item.path || title, item);
           if (endpoints[index].includes('proposals') && (item.decision || 'pending') === 'pending') {
             let sourceReviewed = false;
+            let reviewToken = '';
             const preview = document.createElement('pre'); preview.hidden = true; node.appendChild(preview);
             const inspect = document.createElement('button'); inspect.textContent = 'Review proposal source';
             inspect.addEventListener('click', async () => {
@@ -170,6 +177,7 @@
                 const result = await api('/api/proposals/content?file=' + encodeURIComponent(item.file));
                 preview.textContent = result.content + (result.truncated ? '\n\nSource truncated; inspect the complete file on device before deciding.' : '');
                 preview.hidden = false; sourceReviewed = !result.truncated;
+                reviewToken = result.review_token || '';
                 node.querySelectorAll('[data-decision]').forEach((action) => { action.disabled = !sourceReviewed; });
               } catch (error) { preview.textContent = 'Source could not be loaded: ' + error.message; preview.hidden = false; }
               finally { inspect.disabled = false; }
@@ -181,7 +189,7 @@
                 if (!sourceReviewed) return;
                 action.disabled = true;
                 try {
-                  await api('/api/proposals/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: item.file, decision }) });
+                  await api('/api/proposals/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: item.file, decision, review_token: reviewToken }) });
                   showScreen(name);
                 } catch (error) { action.disabled = false; addMessage('ash', error.message); }
               }); node.appendChild(action);
@@ -238,7 +246,12 @@
       compaction_dropped: 'Compacted exchanges',
       compaction_tokens_before: 'Tokens before',
       compaction_tokens_after: 'Tokens after',
-      estimated_prompt_tokens: 'Prompt tokens'
+      estimated_prompt_tokens: 'Prompt tokens',
+      personality_mode: 'Personality',
+      profanity_permitted: 'Profanity style',
+      educational_context: 'Educational context',
+      profanity_detected: 'Profanity detected',
+      policy_version: 'Policy version'
     };
     Object.keys(labels).forEach((key) => {
       const row = document.createElement('div');
@@ -465,6 +478,13 @@
     try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); }
   });
   // Called from the Android shell (ASHNative) with speech-recognition results.
+  // Called by the Android shell when speech recognition fails or returns nothing.
+  window.ashNativeVoiceError = (code) => {
+    window.ashVoiceMode = false;
+    $('voice').disabled = false;
+    setOrb('idle', 'ASH is ready');
+  };
+
   window.ashNativeVoiceResult = (text, isFinal) => {
     if (typeof text !== 'string' || !text.trim()) return;
     $('input').value = text;
@@ -496,6 +516,50 @@
     }
   });
 
+  async function loadPersonality() {
+    try {
+      const profile = await api('/api/personality');
+      $('personalityMode').value = profile.mode;
+      $('personalityTone').value = profile.tone;
+      $('personalityProfanity').checked = Boolean(profile.profanity_permitted);
+    } catch (error) { $('personalityStatus').textContent = 'Settings unavailable.'; }
+  }
+
+  $('personalitySave')?.addEventListener('click', async () => {
+    const body = {
+      mode: $('personalityMode').value,
+      tone: $('personalityTone').value,
+      profanity_permitted: $('personalityProfanity').checked,
+      custom_instructions: ''
+    };
+    try {
+      await api('/api/personality', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      $('personalityStatus').textContent = 'Saved. New style applies to the next reply.';
+    } catch (error) { $('personalityStatus').textContent = error.message; }
+  });
+
+  $('imageGenerate')?.addEventListener('click', async () => {
+    const status = $('imageStatus');
+    status.textContent = 'Generating (paid API)…';
+    try {
+      const result = await api('/api/images/generate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: $('imagePrompt').value,
+          size: $('imageSize').value,
+          confirm: true
+        })
+      });
+      const image = $('imageResult');
+      image.src = result.path;
+      image.hidden = false;
+      status.textContent = `Saved ${result.path} (${result.bytes} bytes).`;
+    } catch (error) { status.textContent = error.message; }
+  });
+
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });
@@ -509,4 +573,5 @@
 
   restoreConversation();
   refresh();
-  window.setInterval(refresh, 30000);
+  loadPersonality();
+  window.setInterval(() => { if (!document.hidden) refresh(); }, 60000);

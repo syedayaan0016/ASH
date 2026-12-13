@@ -9,6 +9,8 @@ both move the same order to ``paid`` (no duplicate credit grants).
 """
 from __future__ import annotations
 
+import contextlib
+
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -59,6 +61,17 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+@contextlib.contextmanager
+def _db(path=None):
+    """Commit and close the connection on every call."""
+    connection = _connect(path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
 def db_path(path=None):
     if path is not None:
         return Path(path)
@@ -84,7 +97,7 @@ def create_order_record(order_id, provider, amount_minor, currency,
     if not isinstance(currency, str) or len(currency.strip()) != 3:
         raise ValueError("currency must be a 3-letter code.")
     timestamp = _now()
-    with _connect(path) as connection:
+    with _db(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         if receipt is not None:
             existing = connection.execute(
@@ -108,7 +121,7 @@ def create_order_record(order_id, provider, amount_minor, currency,
 
 
 def get_order(order_id, path=None):
-    with _connect(path) as connection:
+    with _db(path) as connection:
         row = connection.execute(
             "SELECT * FROM payment_orders WHERE order_id = ?", (order_id,),
         ).fetchone()
@@ -117,7 +130,7 @@ def get_order(order_id, path=None):
 
 def find_by_receipt(receipt, path=None):
     """Return the order for an idempotency receipt, or None."""
-    with _connect(path) as connection:
+    with _db(path) as connection:
         row = connection.execute(
             "SELECT * FROM payment_orders WHERE receipt = ?", (receipt,),
         ).fetchone()
@@ -125,7 +138,7 @@ def find_by_receipt(receipt, path=None):
 
 
 def list_orders(limit=50, path=None):
-    with _connect(path) as connection:
+    with _db(path) as connection:
         rows = connection.execute(
             "SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT ?",
             (max(1, min(int(limit), 500)),),
@@ -142,7 +155,7 @@ def transition(order_id, to_status, payment_id=None, detail=None, path=None):
     """
     if to_status not in STATES:
         raise ValueError(f"Unknown order status: {to_status}")
-    with _connect(path) as connection:
+    with _db(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM payment_orders WHERE order_id = ?", (order_id,),
@@ -186,7 +199,7 @@ def confirm_paid(order_id, payment_id, amount_minor, currency,
     Returns the updated order. An already-paid order returns unchanged
     (idempotent replay), never a second credit.
     """
-    with _connect(path) as connection:
+    with _db(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM payment_orders WHERE order_id = ?", (order_id,),
@@ -238,7 +251,7 @@ def cancel_order(order_id, detail="cancelled by user", path=None):
 
 
 def order_events(order_id, path=None):
-    with _connect(path) as connection:
+    with _db(path) as connection:
         rows = connection.execute(
             "SELECT from_status, to_status, detail, created_at FROM payment_order_events "
             "WHERE order_id = ? ORDER BY id", (order_id,),

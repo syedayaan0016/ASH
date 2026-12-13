@@ -30,6 +30,8 @@ from core.context import (
 from core.relevance import select_relevant_history
 from core.compaction import compact_history, context_budget, estimate_tokens
 from core.conversation import is_likely_follow_up
+from core.personality import load_personality, personality_instruction
+from core.content_policy import policy_flags, policy_instruction
 
 # Transitional import of the shared provider router (see architecture notes).
 # Only import-related failures are caught; programming errors propagate.
@@ -150,6 +152,16 @@ Never manipulate emotional vulnerability.
 Your goal is to be a helpful, intelligent,
 adaptive and enjoyable AI assistant.
 """
+
+# Freedom Engine: style comes from a user-controlled profile, safety remains
+# a separate, auditable policy. Appending keeps the baseline identity intact.
+BASE_SYSTEM = SYSTEM
+PERSONALITY_PROFILE = load_personality()
+SYSTEM = (
+    BASE_SYSTEM
+    + "\n\n" + personality_instruction(PERSONALITY_PROFILE, PERSONALITY)
+    + "\n\n" + policy_instruction()
+)
 
 
 # Conversation memory
@@ -280,7 +292,13 @@ def chat(question, input_mode="text"):
 
     stored_messages = load_memory()
 
-    system_prompt = SYSTEM + "\n\n" + conversation_context_instruction()
+    profile = load_personality()
+    system_prompt = (
+        BASE_SYSTEM
+        + "\n\n" + personality_instruction(profile, PERSONALITY)
+        + "\n\n" + policy_instruction()
+        + "\n\n" + conversation_context_instruction()
+    )
 
     personal_context = build_personal_memory_context()
     if personal_context:
@@ -341,6 +359,8 @@ def chat(question, input_mode="text"):
         "compaction_dropped": compacted["dropped_exchanges"],
         "compaction_tokens_before": compacted["estimated_tokens_before"],
         "compaction_tokens_after": compacted["estimated_tokens_after"],
+        "personality_mode": profile["mode"],
+        "profanity_permitted": profile["profanity_permitted"],
     })
 
     try:
@@ -356,6 +376,7 @@ def chat(question, input_mode="text"):
         {"role": "user", "content": question},
         {"role": "assistant", "content": answer},
     ])
+    LAST_CONTEXT.update(policy_flags(question, answer))
 
     save_memory(stored_messages)
 

@@ -21,6 +21,11 @@ Keep the server loopback-only.
 | `GET` | `/api/proposals/content?file=<path>` | Bounded source of one proposal (path/symlink checked; 20k chars max) |
 | `POST` | `/api/proposals/decide` | Record an approval decision after syntax checking; body has `file` and `decision` (`approved` or `rejected`) |
 | `POST` | `/api/tasks` | Create a task; JSON body: `{"title":"...","description":"..."}` (title required, max 200 chars) |
+| `GET` | `/api/personality` | Active personality profile (mode, tone, profanity setting) |
+| `POST` | `/api/personality` | Update the personality profile |
+| `GET` | `/api/capabilities` | Honest provider capabilities, including image-generation support |
+| `POST` | `/api/images/generate` | Generate an image with a real adapter; JSON body: `{"prompt":"...","size":"1024x1024"}` |
+| `GET` | `/generated/<name>` | Serve a locally generated image |
 
 `/api/status` never fails on corrupt runtime state: it returns zeroed counts
 plus a `state_error` string instead of taking the UI offline. The server

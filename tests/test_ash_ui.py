@@ -140,7 +140,8 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         body = json.dumps({"message": "hello"})
         conn.request(
             "POST", "/api/chat", body=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json",
+                     "X-ASH-Token": server.SESSION_TOKEN},
         )
         response = conn.getresponse()
         result = json.loads(response.read())
@@ -175,7 +176,9 @@ def running_server():
 def request(port, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, body=body, headers=headers or {})
+        headers = dict(headers or {})
+        headers.setdefault("X-ASH-Token", server.SESSION_TOKEN)
+        conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
         return response.status, dict(response.getheaders()), response.read()
     finally:
@@ -263,6 +266,47 @@ def test_task_creation_rejects_invalid_input():
     assert status == 400
 
 
+def test_material_has_edge_lens_and_no_bare_blur():
+    html = server.index_html()
+    glass = html.split(".lg-glass {", 1)[1].split("}", 1)[0]
+    assert "brightness(" not in glass
+    assert "conic-gradient" in html
+    assert "feDisplacementMap" in html
+    assert "@supports (backdrop-filter: url(#ash-lens))" in html
+
+
+def test_accessibility_labels_and_live_region():
+    html = server.index_html()
+    assert 'aria-label="Message ASH"' in html
+    assert 'aria-label="Memory command"' in html
+    assert 'aria-label="Tone description"' in html
+    assert 'aria-label="Image prompt"' in html
+    assert 'id="messages" role="log" aria-live="polite"' in html
+    assert "min-height: 44px" in html
+    mobile = html.split("@media (max-width: 860px)", 1)[1]
+    assert ".sidebar details" in mobile
+    assert "#razorpayPay" in mobile
+
+
+def test_local_api_requires_session_token():
+    with running_server() as port:
+        for method, path in (("GET", "/api/memory"), ("POST", "/api/tasks"),
+                             ("POST", "/api/chat"), ("POST", "/api/proposals/decide")):
+            status, _, _ = request(port, method, path,
+                                body="{}" if method == "POST" else None,
+                                headers={"Content-Type": "application/json",
+                                         "X-ASH-Token": ""})
+            assert status == 401
+
+
+def test_status_allows_null_origin_for_offline_page():
+    with running_server() as port:
+        status, headers, _ = request(port, "GET", "/api/status",
+                                     headers={"Origin": "null"})
+    assert status == 200
+    assert headers.get("Access-Control-Allow-Origin") == "null"
+
+
 def test_security_headers_are_sent():
     with running_server() as port:
         status, headers, _ = request(port, "GET", "/")
@@ -294,7 +338,9 @@ def test_proposal_content_and_decision_endpoints(tmp_path):
     with running_server() as port:
         status, _, body = request(port, "GET", f"/api/proposals/content?file={relative}")
         assert status == 200
-        assert "def probe" in json.loads(body)["content"]
+        content = json.loads(body)
+        assert "def probe" in content["content"]
+        review_token = content["review_token"]
 
         # Traversal and absolute paths must never be served.
         for bad in ("../../etc/passwd", "/etc/passwd", "automation/nope.py"):
@@ -303,7 +349,8 @@ def test_proposal_content_and_decision_endpoints(tmp_path):
 
         status, _, body = request(
             port, "POST", "/api/proposals/decide",
-            body=json.dumps({"file": relative, "decision": "rejected"}),
+            body=json.dumps({"file": relative, "decision": "rejected",
+                             "review_token": review_token}),
             headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
         )
         assert status == 200

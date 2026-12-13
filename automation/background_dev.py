@@ -606,6 +606,7 @@ def run_development(task_title, task_description="", *, auto_approve=False,
     task = add_task(task_title, task_description)
     task_id = task["id"]
 
+    owner = _make_owner()
     job = {
         "id": job_id,
         "task_id": task_id,
@@ -619,6 +620,8 @@ def run_development(task_title, task_description="", *, auto_approve=False,
         "started_at": _now(),
         "updated_at": _now(),
         "error": None,
+        "owner": owner,
+        "pid": owner.get("pid"),
     }
     _set_job(job_id, job_file=job_file, **job)
 
