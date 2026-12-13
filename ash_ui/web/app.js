@@ -228,7 +228,8 @@
       voice_mode: 'Voice mode',
       compaction_dropped: 'Compacted exchanges',
       compaction_tokens_before: 'Tokens before',
-      compaction_tokens_after: 'Tokens after'
+      compaction_tokens_after: 'Tokens after',
+      estimated_prompt_tokens: 'Prompt tokens'
     };
     Object.keys(labels).forEach((key) => {
       const row = document.createElement('div');

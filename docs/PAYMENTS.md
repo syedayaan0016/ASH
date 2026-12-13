@@ -70,6 +70,15 @@ Order states: `created → attempted → paid | failed | cancelled | expired`;
 `failed` may be retried. Terminal states (`paid`, `cancelled`, `expired`)
 never change.
 
+Payment state and recovery endpoints:
+
+- `GET /api/payments/status?order=<id>` — order status, transition audit and
+  ledger events for that order.
+- `POST /api/payments/cancel` — cancels an unfinished order when the Checkout
+  modal is dismissed.
+- `POST /api/payments/retry` — creates a fresh order with the same amount and
+  currency after a failure/cancellation. Paid orders can never be retried.
+
 To enable TEST MODE:
 
 1. Create a Razorpay account and open **Dashboard → Settings → API Keys**;

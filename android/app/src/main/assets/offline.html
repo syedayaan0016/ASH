@@ -53,6 +53,22 @@
       }
       document.getElementById('hint').textContent = 'Reconnecting…';
     }
+    // Wait for the local backend to come back, then reconnect automatically.
+    async function watch() {
+      const hint = document.getElementById('hint');
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 4000));
+        try {
+          const res = await fetch('http://127.0.0.1:8765/api/status', { cache: 'no-store' });
+          if (res.ok) {
+            hint.textContent = 'ASH is back. Reconnecting…';
+            setTimeout(retry, 300);
+            return;
+          }
+        } catch (error) { /* Still offline. */ }
+      }
+    }
+    watch();
   </script>
 </body>
 </html>
