@@ -1,6 +1,7 @@
 """Payment API and dedicated checkout page tests (offline)."""
 import http.client
 import json
+import re
 import threading
 
 import pytest
@@ -38,7 +39,9 @@ def running():
 def request(port, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, body=body, headers=headers or {})
+        headers = dict(headers or {})
+        headers.setdefault("X-ASH-Token", server.SESSION_TOKEN)
+        conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
         return response.status, dict(response.getheaders()), response.read()
     finally:
@@ -80,7 +83,12 @@ def test_checkout_page_keeps_main_csp_strict(running):
     status, headers, body = request(running, "GET", "/pay/razorpay?order=order_page_1")
     assert status == 200
     assert b"checkout.razorpay.com/v1/checkout.js" in body
-    assert "script-src 'self' https://checkout.razorpay.com" in headers["Content-Security-Policy"]
+    assert "script-src 'self' 'nonce-" in headers["Content-Security-Policy"]
+    assert "unsafe-inline" not in headers["Content-Security-Policy"].split("script-src")[1].split(";")[0]
+    nonce = re.search(r"nonce=\"([^\"]+)\"", body.decode()).group(1)
+    assert f"'nonce-{nonce}'" in headers["Content-Security-Policy"]
+    for tag in re.findall(r"<script[^>]*>", body.decode()):
+        assert f'nonce="{nonce}"' in tag
     assert b"rzp_test_secret" not in body
 
     _, main_headers, _ = request(running, "GET", "/")

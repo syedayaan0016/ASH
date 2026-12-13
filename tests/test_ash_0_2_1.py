@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 
 import core.assistant as ca
 import core.memory as cm
+import core.personality as personality
 import automation.ai_planner as ap
 import automation.llm_providers as lp
 
@@ -107,6 +108,31 @@ def test_assistant_success_saves_memory(tmp_path):
     msgs = json.loads(mem_file.read_text())
     assert len(msgs) == 2
     assert msgs[0]["role"] == "user" and msgs[1]["content"] == "Hello there"
+
+
+def test_personality_applies_without_restart(tmp_path, monkeypatch):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    path = tmp_path / "personality.json"
+    monkeypatch.setenv("ASH_PERSONALITY_FILE", str(path))
+    personality.save_personality({
+        "mode": "direct", "tone": "concise", "profanity_permitted": False,
+        "custom_instructions": "",
+    })
+
+    captured = {}
+
+    def fake_chat(messages, **kwargs):
+        captured["messages"] = messages
+        return "ok"
+
+    with patch("core.assistant.llm_chat", side_effect=fake_chat):
+        assert ca.chat("hello") == "ok"
+
+    assert "Mode: direct" in captured["messages"][0]["content"]
+    assert ca.LAST_CONTEXT["personality_mode"] == "direct"
 
 
 def test_assistant_survives_malformed_context_budget(tmp_path, monkeypatch):

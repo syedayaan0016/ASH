@@ -6,6 +6,8 @@
 # Personal information and conversation data
 memory/
 config/identity.json
+config/personality.json
+generated/
 
 # Existing backups
 backups/

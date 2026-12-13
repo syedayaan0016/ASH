@@ -10,6 +10,8 @@ older databases are migrated on open without deleting rows.
 """
 from __future__ import annotations
 
+import contextlib
+
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -25,11 +27,24 @@ CREATE TABLE IF NOT EXISTS payment_events (
     amount_minor INTEGER,
     currency TEXT,
     status TEXT,
-    received_at TEXT NOT NULL
+    received_at TEXT NOT NULL,
+    order_id TEXT,
+    payment_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS payment_events_payment
     ON payment_events(provider, payment_id) WHERE payment_id IS NOT NULL;
 """
+
+
+@contextlib.contextmanager
+def _db(path=None):
+    """Commit and close the connection on every call."""
+    connection = _connect(path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def ledger_path(path=None):
@@ -45,7 +60,12 @@ def _migrate(connection):
     }
     for column in ("order_id", "payment_id"):
         if column not in columns:
-            connection.execute(f"ALTER TABLE payment_events ADD COLUMN {column} TEXT")
+            try:
+                connection.execute(f"ALTER TABLE payment_events ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError as error:
+                # Another worker may have migrated concurrently.
+                if "duplicate column name" not in str(error).lower():
+                    raise
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS payment_events_payment "
         "ON payment_events(provider, payment_id) WHERE payment_id IS NOT NULL"
@@ -71,7 +91,7 @@ def record_event(event_id, provider, event_type, amount_minor=None,
     if not event_id or not provider or not event_type:
         raise ValueError("event_id, provider and event_type are required.")
     received = datetime.now(timezone.utc).isoformat()
-    with _connect(path) as connection:
+    with _db(path) as connection:
         if payment_id:
             duplicate = connection.execute(
                 "SELECT 1 FROM payment_events WHERE provider = ? AND payment_id = ?",
@@ -93,7 +113,7 @@ def record_event(event_id, provider, event_type, amount_minor=None,
 
 
 def list_events(path=None, limit=50):
-    with _connect(path) as connection:
+    with _db(path) as connection:
         rows = connection.execute(
             "SELECT event_id, provider, event_type, amount_minor, currency, status, "
             "received_at, order_id, payment_id FROM payment_events "
@@ -114,6 +134,6 @@ def totals(path=None, currency=None):
     if currency:
         query += " AND currency = ?"
         params = (currency,)
-    with _connect(path) as connection:
+    with _db(path) as connection:
         count, amount = connection.execute(query, params).fetchone()
     return {"paid_events": count, "amount_minor": amount}

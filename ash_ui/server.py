@@ -5,8 +5,13 @@ The UI is served from ``ash_ui/web/index.html`` with stdlib ``http.server``.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse, urlsplit
@@ -20,6 +25,11 @@ from core.memory import list_memories, load_profile
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_BODY = 16_000
+SESSION_TOKEN = secrets.token_urlsafe(24)
+_IMAGE_CALLS = {}
+_IMAGE_LOCK = threading.Lock()
+IMAGE_RATE_LIMIT = 2
+IMAGE_RATE_WINDOW = 60
 # Loopback names only: a rebound DNS name must never reach this server.
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONTENT_SECURITY_POLICY = (
@@ -49,7 +59,16 @@ CHECKOUT_CSP = (
 )
 
 
-def checkout_html(order: dict) -> str:
+def checkout_csp(nonce: str) -> str:
+    """Per-response CSP: external provider script + nonce-pinned inline code."""
+    return CHECKOUT_CSP.replace(
+        "script-src 'self' https://checkout.razorpay.com",
+        f"script-src 'self' 'nonce-{nonce}' https://checkout.razorpay.com",
+        1,
+    )
+
+
+def checkout_html(order: dict, nonce: str = "") -> str:
     """Dedicated page for Razorpay Checkout.
 
     This is the ONLY page allowed to load the provider script; the main
@@ -73,8 +92,8 @@ def checkout_html(order: dict) -> str:
 <button id="pay" type="button">Pay with Razorpay</button>
 <div id="status">Opening secure checkout…</div>
 </main>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<script>
+<script nonce="__NONCE__" src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script nonce="__NONCE__">
 const order = __ORDER__;
 document.getElementById('amount').textContent =
   (order.amount_minor / 100).toFixed(2) + ' ' + order.currency;
@@ -141,7 +160,7 @@ else {
   document.getElementById('pay').click();
 }
 </script></body></html>
-""".replace("__ORDER__", safe)
+""".replace("__ORDER__", safe).replace("__NONCE__", nonce)
 
 
 def index_html() -> str:
@@ -192,6 +211,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        if self.headers.get("Origin") == "null" and self._host_allowed():
+            # The offline file:// page needs to poll /api/status to reconnect.
+            self.send_header("Access-Control-Allow-Origin", "null")
         self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
@@ -252,7 +274,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            self._send(200, index_html(), "text/html; charset=utf-8")
+            self._send(200, index_html().replace("__ASH_TOKEN__", SESSION_TOKEN),
+                       "text/html; charset=utf-8")
         elif path == "/app.js":
             self._send(
                 200,
@@ -287,6 +310,28 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except Exception as error:
                 self._json(200, {"provider": "unavailable", "error": str(error)[:200]})
+        elif path == "/api/capabilities":
+            from providers.capabilities import all_capabilities
+            self._json(200, all_capabilities())
+        elif path == "/api/personality":
+            from core.personality import public_profile
+            self._json(200, public_profile())
+        elif path.startswith("/generated/"):
+            name = path.rsplit("/", 1)[-1]
+            if not name or "/" in name or ".." in name or not name.endswith(".png"):
+                self._json(400, {"error": "invalid image name"})
+                return
+            from providers.images import OUTPUT_DIR
+            target = (OUTPUT_DIR / name).resolve()
+            try:
+                target.relative_to(OUTPUT_DIR.resolve())
+            except ValueError:
+                self._json(400, {"error": "invalid image path"})
+                return
+            if not target.is_file():
+                self._json(404, {"error": "image not found"})
+                return
+            self._send(200, target.read_bytes(), "image/png")
         elif path == "/api/payments/status":
             from payments.ledger import list_events
             from payments.orders import get_order, order_events
@@ -321,11 +366,15 @@ class Handler(BaseHTTPRequestHandler):
                     "currency": order["currency"],
                     "key_id": key_id,
                 }
-                self._send(200, checkout_html(checkout), "text/html; charset=utf-8",
-                           csp=CHECKOUT_CSP)
+                nonce = secrets.token_urlsafe(16)
+                self._send(200, checkout_html(checkout, nonce),
+                           "text/html; charset=utf-8", csp=checkout_csp(nonce))
         elif path == "/api/trace":
             self._json(200, dict(LAST_CONTEXT))
         elif path == "/api/memory":
+            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
             try:
                 self._json(200, {
                     "items": list_memories(),
@@ -344,7 +393,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/proposals/content":
             file = parse_qs(urlsplit(self.path).query).get("file", [""])[0]
             try:
-                self._json(200, read_proposal(file))
+                content = read_proposal(file)
+                content["review_token"] = hashlib.sha256(
+                    (SESSION_TOKEN + content["file"]).encode()
+                ).hexdigest()[:32]
+                self._json(200, content)
             except (OSError, ValueError) as error:
                 self._json(400, {"error": str(error)})
         else:
@@ -352,6 +405,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self._reject_cross_site():
+            return
+        if self.headers.get("Sec-Fetch-Site", "") == "cross-site":
+            self._json(403, {"reply": "Cross-site request rejected."})
             return
         if not self._origin_allowed():
             self._json(403, {"reply": "Cross-origin request rejected."})
@@ -361,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(415, {"reply": "Content-Type must be application/json."})
             return
         path = urlparse(self.path).path
+        if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+            self._json(401, {"error": "Missing or invalid session token."})
+            return
         payload = self._read_json()
         if payload is None:
             self._json(400, {"reply": "Invalid request."})
@@ -451,6 +510,45 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(error)[:300]})
             return
 
+        if path == "/api/personality":
+            from core.personality import save_personality
+            try:
+                profile = save_personality(payload)
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            self._json(200, {"personality": profile})
+            return
+
+        if path == "/api/images/generate":
+            from providers.images import ImageError, generate_image
+            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
+            now = time.monotonic()
+            with _IMAGE_LOCK:
+                recent = [
+                    stamp for stamp in _IMAGE_CALLS.get(SESSION_TOKEN, [])
+                    if now - stamp < IMAGE_RATE_WINDOW
+                ]
+                if len(recent) >= IMAGE_RATE_LIMIT:
+                    self._json(429, {"error": "Image rate limit reached; try again shortly."})
+                    return
+                recent.append(now)
+                _IMAGE_CALLS[SESSION_TOKEN] = recent
+            if payload.get("confirm") is not True:
+                self._json(400, {"error": "Image generation spends paid credits; confirm explicitly."})
+                return
+            prompt = payload.get("prompt")
+            size = payload.get("size", "1024x1024")
+            try:
+                result = generate_image(prompt, size=size)
+            except (ImageError, ValueError) as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            self._json(200, result)
+            return
+
         if path == "/api/payments/cancel":
             from payments.gateway import PaymentError
             from payments.orders import cancel_order, get_order
@@ -530,8 +628,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/proposals/decide":
             file = payload.get("file")
             decision = payload.get("decision")
-            if not isinstance(file, str) or decision not in {"approved", "rejected"}:
-                self._json(400, {"error": "file and decision (approved/rejected) are required"})
+            review_token = payload.get("review_token")
+            expected = hashlib.sha256(
+                (SESSION_TOKEN + str(file)).encode()
+            ).hexdigest()[:32]
+            if (not isinstance(file, str) or decision not in {"approved", "rejected"}
+                    or not hmac.compare_digest(str(review_token or ""), expected)):
+                self._json(400, {"error": "file, decision and a matching review_token are required"})
                 return
             try:
                 record = decide_proposal(file, decision)

@@ -149,7 +149,11 @@ class MainActivity : Activity(), RecognitionListener {
 
     // ---------- Native bridge exposed to the ASH web UI ----------
     inner class Bridge {
-        private fun trusted(): Boolean = isLoopback(webView.url ?: "")
+        private fun trusted(): Boolean {
+            val url = webView.url ?: return false
+            if (!isLoopback(url)) return false
+            return Uri.parse(url).port == 8765
+        }
 
         @JavascriptInterface
         fun platform(): String = if (trusted()) "android" else ""
@@ -185,22 +189,25 @@ class MainActivity : Activity(), RecognitionListener {
         @JavascriptInterface
         fun openCheckout(url: String): Boolean {
             if (!trusted() || !isLoopback(url)) return false
-            val opened = java.util.concurrent.atomic.AtomicBoolean(false)
-            try {
-                runOnUiThread {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        opened.set(true)
-                    } catch (error: ActivityNotFoundException) {
-                        opened.set(false)
-                    } catch (error: SecurityException) {
-                        opened.set(false)
-                    }
+            // runOnUiThread posts when called from the JavaBridge thread; the
+            // enqueue succeeded, so report truthfully without blocking on a
+            // result that has not been produced yet.
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (error: ActivityNotFoundException) {
+                    webView.evaluateJavascript(
+                        "window.ashNativeVoiceError && window.ashNativeVoiceError('checkout')",
+                        null,
+                    )
+                } catch (error: SecurityException) {
+                    webView.evaluateJavascript(
+                        "window.ashNativeVoiceError && window.ashNativeVoiceError('checkout')",
+                        null,
+                    )
                 }
-            } catch (error: Exception) {
-                return false
             }
-            return opened.get()
+            return true
         }
     }
 
@@ -263,6 +270,10 @@ class MainActivity : Activity(), RecognitionListener {
         }
         runOnUiThread {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            webView.evaluateJavascript(
+                "window.ashNativeVoiceError && window.ashNativeVoiceError($error)",
+                null,
+            )
         }
     }
 
@@ -276,7 +287,15 @@ class MainActivity : Activity(), RecognitionListener {
     override fun onResults(results: Bundle?) {
         val text = results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            ?.firstOrNull() ?: return
+            ?.firstOrNull()
+        if (text.isNullOrBlank()) {
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.ashNativeVoiceError && window.ashNativeVoiceError(-1)", null,
+                )
+            }
+            return
+        }
         sendVoiceResult(text, true)
     }
 

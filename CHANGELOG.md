@@ -1,5 +1,19 @@
 # ASH changelog
 
+## Unreleased
+
+## 1.0.1 — 2026-12-13
+
+- Release identity: v1.0.1 at the Liquid Glass commit; tag v1.0.0 is
+  withdrawn because it points at 6a14f9e and predates the Liquid Glass UI.
+
+
+- Freedom Engine: user-controlled personality modes (casual, professional,
+  direct, custom), configurable tone and profanity-as-style; separate
+  auditable conversation policy; honest provider capability registry and
+  OpenAI Images adapter using existing requests. Style never weakens safety
+  or provider restrictions.
+
 ## 1.0.0 — 2026-12-13
 
 - Razorpay real provider (TEST MODE): Orders API with server-side order
@@ -62,7 +76,7 @@
   protection), same-origin Origin check and required JSON content type on
   POST, strict Content-Security-Policy with the inline script moved to
   `/app.js`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
-- Tests: 278 passed.
+- Tests: 337 passed (unclosed-DB ResourceWarnings pending cleanup).
 
 ## 0.9.0 Liquid Glass — 2026-12-11
 
