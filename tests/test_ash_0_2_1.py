@@ -103,6 +103,7 @@ def test_assistant_success_saves_memory(tmp_path):
     with patch("core.assistant.llm_chat", return_value="Hello there"):
         r = ca.chat("hi")
     assert r == "Hello there"
+    assert ca.LAST_CONTEXT["estimated_prompt_tokens"] > 0
     msgs = json.loads(mem_file.read_text())
     assert len(msgs) == 2
     assert msgs[0]["role"] == "user" and msgs[1]["content"] == "Hello there"

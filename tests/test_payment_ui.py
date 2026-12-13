@@ -146,3 +146,48 @@ def test_verify_endpoint_checks_amount_from_provider(running, monkeypatch):
     assert status == 400
     assert "does not match" in body.decode()
     assert orders.get_order("order_amount_1")["status"] == "created"
+
+
+def test_status_endpoint_reports_order_and_events(running):
+    orders.create_order_record("order_status_1", "razorpay", 5000, "INR")
+    status, _, body = request(running, "GET", "/api/payments/status?order=order_status_1")
+    assert status == 200
+    data = json.loads(body)
+    assert data["order"]["status"] == "created"
+    assert data["transitions"][0]["to_status"] == "created"
+    assert data["events"] == []
+
+
+def test_cancel_and_retry_endpoints(running, monkeypatch):
+    orders.create_order_record("order_cancel_1", "razorpay", 5000, "INR")
+    status, _, body = request(running, "POST", "/api/payments/cancel",
+                              body=json.dumps({"order_id": "order_cancel_1"}),
+                              headers=origin(running))
+    assert status == 200
+    assert json.loads(body)["status"] == "cancelled"
+
+    def fake_checkout(amount, currency, description, success_url, **kwargs):
+        return {"provider": "razorpay", "id": "order_retry_1",
+                "order_id": "order_retry_1", "receipt": "ash_retry_receipt",
+                "amount_minor": amount, "currency": currency,
+                "url": "/pay/razorpay?order=order_retry_1", "live": False}
+
+    monkeypatch.setattr(gateway, "create_checkout", fake_checkout)
+    status, _, body = request(running, "POST", "/api/payments/retry",
+                              body=json.dumps({"order_id": "order_cancel_1"}),
+                              headers=origin(running))
+    assert status == 200
+    data = json.loads(body)
+    assert data["order_id"] == "order_retry_1"
+    assert orders.get_order("order_retry_1")["status"] == "created"
+
+
+def test_retry_rejects_paid_order(running, monkeypatch):
+    orders.create_order_record("order_paid_retry", "razorpay", 5000, "INR")
+    orders.confirm_paid("order_paid_retry", "pay_done", 5000, "INR")
+    monkeypatch.setattr(gateway, "create_checkout",
+                        lambda *a, **k: pytest.fail("must not create a new order"))
+    status, _, body = request(running, "POST", "/api/payments/retry",
+                              body=json.dumps({"order_id": "order_paid_retry"}),
+                              headers=origin(running))
+    assert status == 400

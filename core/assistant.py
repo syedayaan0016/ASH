@@ -332,6 +332,7 @@ def chat(question, input_mode="text"):
     LAST_CONTEXT.update({
         "input_chars": len(question),
         "history_messages": len(history),
+        "estimated_prompt_tokens": estimate_tokens(json.dumps(llm_messages)),
         "personal_memory_used": bool(personal_context),
         "dynamic_context_used": bool(dynamic_context),
         "follow_up": recent_pairs is not None,

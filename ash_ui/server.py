@@ -79,7 +79,23 @@ const order = __ORDER__;
 document.getElementById('amount').textContent =
   (order.amount_minor / 100).toFixed(2) + ' ' + order.currency;
 const status = document.getElementById('status');
-function fail(message) { status.textContent = message; }
+function fail(message) { status.innerHTML = message + ' <button type="button" id="retry">Retry</button>'; wireRetry(); }
+function wireRetry() {
+  const button = document.getElementById('retry');
+  if (!button) return;
+  button.addEventListener('click', async () => {
+    status.textContent = 'Preparing a new order…';
+    try {
+      const res = await fetch('/api/payments/retry', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({order_id: order.order_id})
+      });
+      const data = await res.json();
+      if (res.ok) location.href = data.url;
+      else status.textContent = data.error || 'Retry unavailable.';
+    } catch (error) { status.textContent = 'Retry unavailable.'; }
+  });
+}
 if (!window.Razorpay) { fail('Checkout could not load. Check your connection.'); }
 else {
   const rzp = new Razorpay({
@@ -90,6 +106,19 @@ else {
     description: 'Support ASH',
     order_id: order.order_id,
     theme: { color: '#2f81f7' },
+    modal: {
+      ondismiss: async () => {
+        status.textContent = 'Checkout closed. Cancelling the order…';
+        try {
+          await fetch('/api/payments/cancel', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({order_id: order.order_id})
+          });
+        } catch (error) { /* The order stays attemptable; retry is still possible. */ }
+        status.innerHTML = 'Checkout closed. <button type="button" id="retry">Retry payment</button>';
+        wireRetry();
+      }
+    },
     handler: async (response) => {
       status.textContent = 'Verifying payment…';
       try {
@@ -103,8 +132,9 @@ else {
         });
         const data = await res.json();
         status.textContent = res.ok ? 'Payment verified. Thank you!'
-                                    : (data.error || 'Verification failed.');
-      } catch (error) { status.textContent = 'Verification unavailable.'; }
+                                    : ((data.error || 'Verification failed.') + ' <button type="button" id="retry">Retry</button>');
+        if (!res.ok) wireRetry();
+      } catch (error) { fail('Verification unavailable.'); }
     }
   });
   document.getElementById('pay').addEventListener('click', () => rzp.open());
@@ -257,6 +287,23 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except Exception as error:
                 self._json(200, {"provider": "unavailable", "error": str(error)[:200]})
+        elif path == "/api/payments/status":
+            from payments.ledger import list_events
+            from payments.orders import get_order, order_events
+            order_id = parse_qs(urlsplit(self.path).query).get("order", [""])[0]
+            order = get_order(order_id) if order_id else None
+            if order is None:
+                self._json(404, {"error": "unknown payment order"})
+            else:
+                events = [
+                    event for event in list_events(limit=200)
+                    if event.get("order_id") == order["order_id"]
+                ]
+                self._json(200, {
+                    "order": order,
+                    "transitions": order_events(order["order_id"]),
+                    "events": events,
+                })
         elif path == "/pay/razorpay":
             from payments.orders import get_order
             order_id = parse_qs(urlsplit(self.path).query).get("order", [""])[0]
@@ -402,6 +449,54 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except (PaymentError, ValueError) as error:
                 self._json(400, {"error": str(error)[:300]})
+            return
+
+        if path == "/api/payments/cancel":
+            from payments.gateway import PaymentError
+            from payments.orders import cancel_order, get_order
+            order_id = payload.get("order_id")
+            order = get_order(order_id) if isinstance(order_id, str) else None
+            if order is None:
+                self._json(404, {"error": "unknown payment order"})
+                return
+            try:
+                updated = cancel_order(order["order_id"], detail="cancelled in checkout")
+            except (PaymentError, ValueError) as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            self._json(200, {"status": updated["status"], "order_id": updated["order_id"]})
+            return
+
+        if path == "/api/payments/retry":
+            from payments.gateway import PaymentError, create_checkout
+            from payments.orders import create_order_record, get_order
+            order_id = payload.get("order_id")
+            order = get_order(order_id) if isinstance(order_id, str) else None
+            if order is None:
+                self._json(404, {"error": "unknown payment order"})
+                return
+            if order["status"] not in {"failed", "cancelled", "expired"}:
+                self._json(400, {"error": "Only failed or cancelled orders can be retried."})
+                return
+            try:
+                session = create_checkout(
+                    order["amount_minor"], order["currency"], "ASH support",
+                    success_url=f"http://127.0.0.1:{self.server.server_port}/?paid=1",
+                )
+                create_order_record(
+                    session["order_id"], "razorpay",
+                    session["amount_minor"], session["currency"],
+                    receipt=session["receipt"],
+                )
+            except (PaymentError, ValueError) as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            self._json(200, {
+                "order_id": session["order_id"],
+                "url": session["url"],
+                "amount_minor": session["amount_minor"],
+                "currency": session["currency"],
+            })
             return
 
         if path == "/api/chat":
