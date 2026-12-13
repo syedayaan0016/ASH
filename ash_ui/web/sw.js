@@ -1,4 +1,4 @@
-const CACHE = 'ash-beta-shell-v4';
+const CACHE = 'ash-beta-shell-v5';
 const SHELL = [
   '/',
   '/app.js',

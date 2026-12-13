@@ -2,6 +2,7 @@
 import contextlib
 import http.client
 import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -36,6 +37,34 @@ def test_index_is_self_contained_liquid_glass():
     assert "https://" not in html
 
 
+def test_liquid_glass_material_scope_and_fallback():
+    html = server.index_html()
+    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert "lg-glass" in html
+    assert "@supports not" in html
+    assert "prefers-reduced-motion" in html
+    assert 'id="agentActivity"' in html
+    assert 'id="taskProgress"' in html
+    assert "lg-enhanced" in script and "lg-static" in script
+    assert "backdrop-filter" in script
+
+    content_block = html.split(".glass {", 1)[1].split("}", 1)[0]
+    assert "backdrop-filter" not in content_block
+    glass_block = html.split(".lg-glass {", 1)[1].split("}", 1)[0]
+    assert "backdrop-filter" in glass_block
+
+
+def test_responsive_and_performance_css():
+    html = server.index_html()
+    assert "@media (max-width: 860px)" in html
+    assert "100dvh" in html
+    assert "prefers-reduced-motion" in html
+    assert "@supports not" in html
+    assert "blur(90px)" not in html
+    assert not re.search(r"(?<![-\w])filter:\s*blur\(", html)
+    assert len(re.findall(r"animation:\s(?!none)", html)) <= 3
+
+
 def test_agentic_navigation_and_live_screens_are_present():
     html = server.index_html()
     script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
@@ -50,7 +79,7 @@ def test_service_worker_keeps_api_live_and_refreshes_app_script():
     worker = (server.WEB_DIR / "sw.js").read_text(encoding="utf-8")
     assert "url.pathname.startsWith('/api/')" in worker
     assert "url.pathname === '/app.js'" in worker
-    assert "ash-beta-shell-v4" in worker
+    assert "ash-beta-shell-v5" in worker
 
 
 def test_pwa_manifest_and_icons_exist():
