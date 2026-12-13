@@ -63,3 +63,48 @@ stays usable on a phone.
 - No fake dashboards, no invented metrics, no cloud-required features.
 - No exposing raw API keys or personal memory text in status surfaces.
 - No heavy animation that slows the phone.
+
+## 2026-12-13 — Liquid Glass material refinement
+
+The original design system above remains the baseline. This refinement
+replaces the generic frosted-glass treatment with a scoped Liquid Glass
+material while keeping the same identity: local first, quiet luxury,
+transparency, user control and honest status.
+
+### Material scope
+
+Liquid Glass is applied **only** to controls that float above content:
+
+- the floating navigation pill (`.nav.lg-glass`);
+- the central assistant control surface (`.orb-wrap.lg-glass`);
+- the message composer/toolbar (`.composer.lg-glass`);
+- contextual buttons and compact overlays.
+
+Conversation bubbles, lists, memory items, settings and workspace cards use
+opaque surfaces (`.glass`, `--surface`, `--surface-2`) so text stays readable.
+
+### Visual language
+
+- Deep black `#03050d` and midnight blue `#071026` backgrounds.
+- Electric blue `#4fc3ff`, cyan `#67f0ff` and restrained violet `#a78bfa`.
+- Thin specular inset highlight along the upper/left edge of glass.
+- Very faint blue/violet edge tint instead of a rainbow outline.
+- `backdrop-filter: blur(12px) saturate(155%) brightness(1.05)` on glass
+  controls only — a CSS approximation of edge lensing, not a true shader.
+- Static backdrop gradients replace the three animated `blur(90px)` auroras.
+
+### Motion and fallbacks
+
+- Moderate motion: transform/opacity on the orb, short control transitions,
+  progress-bar width transitions.
+- `prefers-reduced-motion: reduce` disables animations and transitions.
+- `app.js` adds `lg-enhanced` or `lg-static` after checking
+  `CSS.supports('backdrop-filter', ...)`; the static fallback uses opaque
+  controls and no orb animation.
+- Service-worker cache bumped to `ash-beta-shell-v5`.
+
+### Verification and rollback
+
+`python -m pytest -q` reports 315 tests; `bash scripts/launch_check.sh` is
+PASS. Rollback: restore the four frontend files from Git and set the service
+worker cache back to `ash-beta-shell-v4`.

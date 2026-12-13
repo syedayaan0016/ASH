@@ -1,5 +1,14 @@
   const $ = (id) => document.getElementById(id);
 
+  // Progressive enhancement: advanced glass only where the WebView/browser
+  // supports backdrop filters. The static fallback remains fully usable.
+  const supportsGlass = Boolean(
+    window.CSS && CSS.supports &&
+    (CSS.supports('backdrop-filter', 'blur(1px)') ||
+     CSS.supports('-webkit-backdrop-filter', 'blur(1px)'))
+  );
+  document.body.classList.add(supportsGlass ? 'lg-enhanced' : 'lg-static');
+
   async function api(path, options) {
     const response = await fetch(path, options);
     let data;
@@ -272,6 +281,25 @@
     });
   }
 
+  function renderAgentSurface(status) {
+    const box = $('agentActivity');
+    if (!box) return;
+    const counts = status.counts || {};
+    const jobs = Number(counts.jobs || 0);
+    const tasks = Number(counts.tasks || 0);
+    const workers = Number(counts.workers || 0);
+    if (jobs || workers) {
+      box.textContent = `${jobs} job${jobs === 1 ? '' : 's'} · ${workers} worker${workers === 1 ? '' : 's'} active`;
+    } else {
+      box.textContent = tasks ? `${tasks} task${tasks === 1 ? '' : 's'} queued` : 'Idle · ready for tasks';
+    }
+    const fill = $('taskProgress');
+    if (fill) {
+      const total = jobs + tasks;
+      fill.style.width = total ? Math.max(8, Math.round((jobs / total) * 100)) + '%' : '0%';
+    }
+  }
+
   function renderMemory(items) {
     const box = $('memoryItems');
     box.innerHTML = '';
@@ -341,6 +369,7 @@
       $('tasks').textContent = status.counts.tasks;
       $('workers').textContent = status.counts.workers;
       renderPulse(status);
+      renderAgentSurface(status);
 
       const box = $('providers');
       box.innerHTML = '';
