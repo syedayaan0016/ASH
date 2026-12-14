@@ -722,9 +722,12 @@
   });
 
   $('refresh').addEventListener('click', refresh);
-  $('brandHome')?.addEventListener('click', () => {
+  function closePanels() {
     document.body.classList.remove('panels-open');
     $('moreTab')?.setAttribute('aria-expanded', 'false');
+  }
+  $('brandHome')?.addEventListener('click', () => {
+    closePanels();
     showScreen('chat');
   });
   $('moreTab')?.addEventListener('click', () => {
@@ -732,10 +735,12 @@
     $('moreTab').setAttribute('aria-expanded', String(open));
   });
   document.querySelectorAll('[data-screen]').forEach((button) => button.addEventListener('click', () => {
-    document.body.classList.remove('panels-open');
-    $('moreTab')?.setAttribute('aria-expanded', 'false');
+    closePanels();
     showScreen(button.dataset.screen);
   }));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closePanels();
+  });
   $('voice').addEventListener('click', () => {
     const nativeBridge = window.ASHNative;
     if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {

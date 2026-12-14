@@ -14,6 +14,7 @@
   --sog-violet: #a78bfa;
 }
 .sog-card{
+  min-width:0;
   background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.015)), var(--sog-glass);
   border:1px solid var(--sog-border);
   border-radius:28px;
@@ -22,7 +23,7 @@
   -webkit-backdrop-filter: blur(14px) saturate(120%);
   padding:16px;
 }
-.sog-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sog-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
 .sog-label{font-size:11px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
 .sog-pill, .sog-btn{
   position:relative; display:inline-flex; align-items:center; justify-content:center; gap:10px;
@@ -111,7 +112,7 @@
 /* Live search */
 .sog-search{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-radius:999px;background:rgba(255,255,255,.04);border:1px solid var(--sog-border);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 .sog-search:focus-within{border-color:var(--sog-border-lit);box-shadow:0 0 0 3px rgba(79,195,255,.08)}
-.sog-search input{flex:1;background:transparent;border:0;min-height:44px;padding:0;color:var(--text)}
+.sog-search input{flex:1;background:transparent;border:0;min-height:44px;padding:0;color:var(--text);min-width:0;width:100%}
 .sog-search input:focus{outline:none}
 .sog-search input:focus-visible{outline:2px solid var(--sog-cyan);outline-offset:2px;border-radius:8px}
 .sog-search .sog-search-icon{color:var(--muted);font-size:14px}
@@ -130,7 +131,7 @@
 
 /* Component grid */
 .sog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}
-.sog-component{padding:16px;border-radius:22px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);display:grid;gap:12px;align-content:start}
+.sog-component{padding:16px;border-radius:22px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);display:grid;gap:12px;align-content:start;min-width:0}
 .sog-component h3{margin:0;font-size:13px;color:var(--text)}
 .sog-component p{margin:0;font-size:11px;color:var(--muted);line-height:1.45}
 
