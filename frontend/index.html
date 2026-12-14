@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/css/theme.css">
 <link rel="stylesheet" href="/css/glass.css">
 <link rel="stylesheet" href="/css/responsive.css">
+<link rel="stylesheet" href="/css/components.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -131,6 +132,15 @@
       </div>
       <div class="messages" id="messages" role="log" aria-live="polite">
         <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
+      </div>
+      <div class="sog-row" style="padding:0 4px 8px;gap:10px;align-items:center">
+        <div class="sog-wave" id="voiceWave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        <div id="voiceState" class="sog-voice-status" aria-live="polite">Voice idle</div>
+        <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" id="copyLastReply" class="sog-btn" aria-label="Copy last ASH reply">Copy reply</button>
+          <button type="button" id="shareLastReply" class="sog-btn" aria-label="Share last ASH reply">Share</button>
+        </div>
+        <div id="chatActionFeedback" class="sog-feedback" aria-live="polite" style="width:100%"></div>
       </div>
       <form class="composer lg-glass" id="composer">
         <button type="button" id="voice" class="voice-button" aria-label="Start voice input">🎙</button>

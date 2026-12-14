@@ -14,6 +14,7 @@
     const settingsToggle = $('settingsThemeToggle');
     if (settingsToggle) settingsToggle.textContent = light ? 'Switch to dark glass' : 'Switch to light glass';
     try { localStorage.setItem('ash-theme', light ? 'light' : 'dark'); } catch { /* Theme still changes for this session. */ }
+    if (typeof window._ashSyncThemeSwitch === 'function') window._ashSyncThemeSwitch();
   }
 
   const ASH_TOKEN = document.querySelector('meta[name="ash-token"]')?.content || '';
@@ -55,6 +56,81 @@
     return node;
   }
 
+  function sogBtn(label, cls) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sog-btn ' + (cls || ''); b.textContent = label; return b;
+  }
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text); return true;
+    }
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; } ta.remove(); return ok;
+  }
+  function setFeedback(el, msg, kind) {
+    if (!el) return; el.textContent = msg; el.className = 'sog-feedback ' + (kind || '');
+  }
+  function pulseState(btn, state, label, ms) {
+    if (!btn) return; btn.dataset.state = state; if (label) btn.textContent = label;
+    window.clearTimeout(btn._sogTimer);
+    btn._sogTimer = window.setTimeout(() => { btn.dataset.state = ''; btn.textContent = btn.dataset.label || label || btn.textContent; }, ms || 1600);
+  }
+  function wireCopyButton(btn, getText, feedback) {
+    btn.dataset.label = btn.textContent;
+    btn.addEventListener('click', async () => {
+      const text = String(getText() || '').trim();
+      if (!text) { setFeedback(feedback, 'Nothing to copy yet.', 'bad'); pulseState(btn,'','No content',1200); return; }
+      try {
+        const ok = await copyText(text);
+        if (!ok) throw new Error('copy-failed');
+        pulseState(btn, 'done', 'Copied', 1400); setFeedback(feedback, 'Copied to clipboard.', 'good');
+      } catch (e) { pulseState(btn, '', 'Copy failed', 1400); setFeedback(feedback, 'Copy failed. You can select and copy manually.', 'bad'); }
+    });
+  }
+  function wireShareButton(btn, getPayload, feedback) {
+    btn.dataset.label = btn.textContent;
+    btn.addEventListener('click', async () => {
+      const payload = getPayload() || {};
+      const text = String(payload.text || '').trim();
+      if (!text) { setFeedback(feedback, 'Nothing to share yet.', 'bad'); return; }
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: payload.title || 'ASH', text });
+          pulseState(btn,'done','Shared',1400); setFeedback(feedback,'Share sheet opened.', 'good');
+        } else {
+          const ok = await copyText(text);
+          if (!ok) throw new Error('copy-failed');
+          pulseState(btn,'done','Copied link/text',1400); setFeedback(feedback,'Sharing unavailable here; copied instead.', 'good');
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') { setFeedback(feedback,'Share cancelled.', ''); return; }
+        setFeedback(feedback,'Share failed.', 'bad');
+      }
+    });
+  }
+  function makeWave() {
+    const w = document.createElement('div'); w.className = 'sog-wave'; w.setAttribute('aria-hidden','true');
+    for (let i=0;i<9;i++) w.appendChild(document.createElement('span'));
+    return w;
+  }
+  function setVoiceUi(state, label) {
+    const w = $('voiceWave'); const s = $('voiceState');
+    if (w) w.classList.toggle('live', state === 'listening');
+    if (s) { s.textContent = label; s.className = 'sog-voice-status ' + (state === 'sent' ? 'good' : ''); }
+  }
+  function getLastAshReply() {
+    const rows = Array.from(document.querySelectorAll('.msg.ash .bubble'));
+    return rows.length ? rows[rows.length - 1].textContent || '' : '';
+  }
+
+  const copyLastBtn = $('copyLastReply');
+  const shareLastBtn = $('shareLastReply');
+  const chatFeedback = $('chatActionFeedback');
+  if (copyLastBtn) wireCopyButton(copyLastBtn, getLastAshReply, chatFeedback);
+  if (shareLastBtn) wireShareButton(shareLastBtn, () => ({ title: 'ASH reply', text: getLastAshReply() }), chatFeedback);
+
+
   function renderWorkspaceMemories(items, query) {
     const list = $('workspaceMemories');
     if (!list) return;
@@ -83,10 +159,11 @@
         const promote = document.createElement('button'); promote.textContent = 'Promote';
         promote.addEventListener('click', () => runMemory('promote ' + item.id)); actions.appendChild(promote);
       }
-      const remove = document.createElement('button'); remove.textContent = 'Delete';
+      const remove = document.createElement('button'); remove.className='sog-btn bad'; remove.dataset.label='Delete'; remove.textContent = 'Delete';
       remove.addEventListener('click', () => {
-        remove.textContent = 'Confirm delete';
-        remove.onclick = () => runMemory('delete ' + item.id);
+        if (remove.dataset.confirm === '1') { runMemory('delete ' + item.id); return; }
+        remove.dataset.confirm='1'; remove.dataset.state='confirm'; remove.textContent='Confirm delete';
+        window.clearTimeout(remove._t); remove._t = window.setTimeout(()=>{ remove.dataset.confirm=''; remove.dataset.state=''; remove.textContent='Delete'; }, 2500);
       });
       actions.appendChild(remove); node.appendChild(actions); list.appendChild(node);
     });
@@ -117,21 +194,114 @@
     const box = $('workspaceData'); box.replaceChildren();
     if (name === 'memory') {
       const form = document.createElement('form'); form.className = 'memory-form';
-      const search = document.createElement('input'); search.id = 'memorySearch'; search.placeholder = 'Search saved memories'; search.setAttribute('aria-label', 'Search saved memories');
+      const searchWrap = document.createElement('div'); searchWrap.className='sog-search'; searchWrap.style.marginBottom='10px';
+      const searchIcon = document.createElement('span'); searchIcon.className='sog-search-icon'; searchIcon.textContent='⌕';
+      const search = document.createElement('input'); search.id = 'memorySearch'; search.placeholder = 'Live search memories…'; search.setAttribute('aria-label', 'Search saved memories');
+      searchWrap.append(searchIcon, search);
       const command = document.createElement('input'); command.id = 'memoryWorkspaceCommand'; command.placeholder = 'on / off / add general <memory>'; command.maxLength = 240;
-      const submit = document.createElement('button'); submit.textContent = 'Run memory command';
-      form.append(search, command, submit); box.appendChild(form);
+      const submit = document.createElement('button'); submit.className='sog-btn primary'; submit.textContent = 'Run memory command';
+      form.append(command, submit);
+      box.appendChild(searchWrap); box.appendChild(form);
       const list = document.createElement('div'); list.id = 'workspaceMemories'; list.className = 'data-list'; box.appendChild(list);
       search.addEventListener('input', () => renderWorkspaceMemories(window.ashMemories || [], search.value));
       form.addEventListener('submit', (event) => { event.preventDefault(); if (command.value.trim()) runMemory(command.value.trim()); });
       renderWorkspaceMemories(window.ashMemories || [], '');
     } else if (name === 'settings') {
-      const toggle = document.createElement('button'); toggle.id = 'memoryToggle'; toggle.textContent = 'Loading memory setting…';
-      toggle.addEventListener('click', () => runMemory(toggle.dataset.enabled === 'true' ? 'off' : 'on'));
-      box.appendChild(toggle);
-      const theme = document.createElement('button'); theme.id = 'settingsThemeToggle';
-      theme.textContent = document.body.classList.contains('light') ? 'Switch to dark glass' : 'Switch to light glass';
-      theme.addEventListener('click', () => applyTheme(!document.body.classList.contains('light'))); box.appendChild(theme);
+      const controls = document.createElement('section'); controls.className='sog-card';
+      controls.innerHTML = '<div class="sog-label">Smoked Optical Glass controls</div>';
+      const grid = document.createElement('div'); grid.className='sog-grid';
+
+      // Theme switch (solar/lunar)
+      const themeComp = document.createElement('div'); themeComp.className='sog-component';
+      themeComp.innerHTML = '<h3>Solar / lunar theme</h3><p>Switches ASH theme. Preference is saved on this device.</p>';
+      const themeLabel = document.createElement('label'); themeLabel.className='sog-switch';
+      const themeInput = document.createElement('input'); themeInput.type='checkbox'; themeInput.id='sogThemeSwitch'; themeInput.checked = !document.body.classList.contains('light');
+      const track = document.createElement('span'); track.className='sog-switch-track'; const thumb=document.createElement('span'); thumb.className='sog-switch-thumb'; thumb.textContent='☀'; track.appendChild(thumb);
+      const meta = document.createElement('span'); meta.className='sog-switch-meta'; meta.innerHTML='<b id="sogThemeName">Lunar glass</b><span id="sogThemeHint">Dark smoked optical mode</span>';
+      themeLabel.append(themeInput, track, meta);
+      themeInput.addEventListener('change', () => { applyTheme(!themeInput.checked); syncThemeSwitch(); });
+      themeComp.appendChild(themeLabel); grid.appendChild(themeComp);
+
+      // Elastic volume control (real: controls browser TTS volume when used; saved locally)
+      const volComp = document.createElement('div'); volComp.className='sog-component';
+      volComp.innerHTML = '<h3>Elastic volume</h3><p>Controls voice reply volume for browser speech output (saved on device). Native/unsupported playback may ignore this.</p>';
+      const volWrap = document.createElement('div'); volWrap.className='sog-volume';
+      const volIcon = document.createElement('span'); volIcon.className='vol-icon'; volIcon.textContent='◔';
+      const vol = document.createElement('input'); vol.type='range'; vol.min='0'; vol.max='100'; vol.value=String(Number(localStorage.getItem('ash-tts-volume') ?? 80)); vol.className='sog-slider'; vol.id='ttsVolumeSlider';
+      const volOut = document.createElement('output'); volOut.id='ttsVolumeOut';
+      const syncVol = ()=>{ const v=Number(vol.value); vol.style.setProperty('--p', v+'%'); volOut.textContent=v+'%'; localStorage.setItem('ash-tts-volume', String(v)); window.ashTtsVolume = v/100; volIcon.textContent = v<5?'○':v<35?'◔':v<70?'◑':'●'; };
+      vol.addEventListener('input', syncVol); syncVol();
+      volWrap.append(volIcon, vol, volOut); volComp.appendChild(volWrap); grid.appendChild(volComp);
+
+      // Sliding control: text size (real local UI preference)
+      const textComp = document.createElement('div'); textComp.className='sog-component';
+      textComp.innerHTML = '<h3>Text size</h3><p>Sliding control for readable UI text size (saved on device).</p>';
+      const textWrap = document.createElement('div'); textWrap.className='sog-volume';
+      const textIcon=document.createElement('span'); textIcon.className='vol-icon'; textIcon.textContent='A';
+      const textRange = document.createElement('input'); textRange.type='range'; textRange.min='90'; textRange.max='120'; textRange.value=String(Number(localStorage.getItem('ash-ui-text')||100)); textRange.className='sog-slider';
+      const textOut = document.createElement('output');
+      const syncText = ()=>{ const v=Number(textRange.value); textRange.style.setProperty('--p', ((v-90)/30*100)+'%'); textOut.textContent=v+'%'; document.documentElement.style.fontSize = v+'%'; localStorage.setItem('ash-ui-text', String(v)); };
+      textRange.addEventListener('input', syncText); syncText();
+      textWrap.append(textIcon,textRange,textOut); textComp.appendChild(textWrap); grid.appendChild(textComp);
+
+      // Cart-style increment/decrement: memory list limit (real)
+      const stepComp = document.createElement('div'); stepComp.className='sog-component';
+      stepComp.innerHTML = '<h3>Memory list limit</h3><p>Cart-style +/- controls how many saved memories are shown in the sidebar list.</p>';
+      const stepper = document.createElement('div'); stepper.className='sog-stepper';
+      const minus=sogBtn('−',''); minus.setAttribute('aria-label','Show fewer memories');
+      const val=document.createElement('div'); val.className='sog-step-value'; 
+      const plus=sogBtn('+',''); plus.setAttribute('aria-label','Show more memories');
+      const getLimit=()=>Math.max(3, Math.min(20, Number(localStorage.getItem('ash-memory-limit')||8)));
+      const renderLimit=()=>{ const v=getLimit(); val.innerHTML = String(v) + '<small>ITEMS</small>'; window.ashMemoryLimit=v; };
+      minus.addEventListener('click', ()=>{ localStorage.setItem('ash-memory-limit', String(getLimit()-1)); renderLimit(); renderMemory(window.ashMemories||[]); });
+      plus.addEventListener('click', ()=>{ localStorage.setItem('ash-memory-limit', String(getLimit()+1)); renderLimit(); renderMemory(window.ashMemories||[]); });
+      renderLimit();
+      stepper.append(minus,val,plus); stepComp.appendChild(stepper); grid.appendChild(stepComp);
+
+      // Copy/share real actions
+      const shareComp = document.createElement('div'); shareComp.className='sog-component';
+      shareComp.innerHTML = '<h3>Share / copy latest reply</h3><p>Uses the real latest ASH reply. Share uses system share when available; otherwise copies.</p>';
+      const shareRow=document.createElement('div'); shareRow.className='sog-row';
+      const copyB=sogBtn('Copy reply',''); const shareB=sogBtn('Share','primary'); const fb=document.createElement('div'); fb.className='sog-feedback';
+      wireCopyButton(copyB, getLastAshReply, fb); wireShareButton(shareB, ()=>({title:'ASH reply', text:getLastAshReply()}), fb);
+      shareRow.append(copyB,shareB); shareComp.append(shareRow,fb); grid.appendChild(shareComp);
+
+      // Delete/clear confirm
+      const clearComp = document.createElement('div'); clearComp.className='sog-component';
+      clearComp.innerHTML = '<h3>Delete confirmation</h3><p>Clears temporary conversation only after confirmation. Memory is not deleted by this action.</p>';
+      const clearRow=document.createElement('div'); clearRow.className='sog-row';
+      const clearB=sogBtn('Clear temporary conversation','bad'); clearB.dataset.label='Clear temporary conversation';
+      const clearFb=document.createElement('div'); clearFb.className='sog-feedback';
+      clearB.addEventListener('click', ()=>{
+        if (clearB.dataset.confirm==='1') {
+          sessionStorage.removeItem('ash-conversation'); $('messages').replaceChildren(); addMessage('ash', 'Temporary conversation cleared.');
+          clearB.dataset.confirm=''; clearB.dataset.state='done'; clearB.textContent='Cleared'; setFeedback(clearFb,'Temporary conversation cleared.','good');
+          window.setTimeout(()=>{ clearB.dataset.state=''; clearB.textContent=clearB.dataset.label; }, 1600);
+        } else {
+          clearB.dataset.confirm='1'; clearB.dataset.state='confirm'; clearB.textContent='Confirm clear';
+          setFeedback(clearFb,'Press again to confirm. This only clears temporary conversation.','');
+          window.clearTimeout(clearB._t); clearB._t=window.setTimeout(()=>{ clearB.dataset.confirm=''; clearB.dataset.state=''; clearB.textContent=clearB.dataset.label; setFeedback(clearFb,'',''); }, 2500);
+        }
+      });
+      clearRow.appendChild(clearB); clearComp.append(clearRow,clearFb); grid.appendChild(clearComp);
+
+      controls.appendChild(grid); box.appendChild(controls);
+
+      function syncThemeSwitch(){
+        const dark = !document.body.classList.contains('light');
+        const sw=$('sogThemeSwitch'); if(sw) sw.checked=dark;
+        const n=$('sogThemeName'); if(n) n.textContent = dark ? 'Lunar glass' : 'Solar glass';
+        const h=$('sogThemeHint'); if(h) h.textContent = dark ? 'Dark smoked optical mode' : 'Light glass mode';
+        const thumbEl = sw?.parentElement?.querySelector('.sog-switch-thumb'); if(thumbEl) thumbEl.textContent = dark ? '☾' : '☀';
+      }
+      syncThemeSwitch();
+      window._ashSyncThemeSwitch = syncThemeSwitch;
+
+      if (!STATIC_PREVIEW) {
+        const toggle = document.createElement('button'); toggle.id = 'memoryToggle'; toggle.className='sog-btn'; toggle.textContent = 'Loading memory setting…';
+        toggle.addEventListener('click', () => runMemory(toggle.dataset.enabled === 'true' ? 'off' : 'on'));
+        box.appendChild(toggle);
+      }
       const exportBtn = document.createElement('button'); exportBtn.textContent = 'Export my memory (JSON)';
       exportBtn.addEventListener('click', async () => {
         if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
@@ -145,7 +315,7 @@
           addMessage('ash', 'Memory export downloaded.');
         } catch (error) { addMessage('ash', 'Export error: ' + error.message); }
       });
-      box.appendChild(exportBtn);
+      if (!STATIC_PREVIEW) box.appendChild(exportBtn);
       if (STATIC_PREVIEW) {
         box.appendChild(card('Static preview', previewNotice() + ' Memory export, live status, and backend settings are unavailable here.'));
         box.appendChild(card('About this preview', 'This page shows the ASH UI shell only. It does not prove a private/local session on this host and does not process your data.'));
@@ -400,7 +570,8 @@
       box.textContent = 'No saved memories.';
       return;
     }
-    items.slice(-8).forEach((item) => {
+    const limit = Math.max(3, Math.min(20, Number(localStorage.getItem('ash-memory-limit') || 8)));
+    items.slice(-limit).forEach((item) => {
       const card = document.createElement('div');
       card.className = 'memory-item';
       const row = document.createElement('div');
@@ -426,9 +597,14 @@
       const remove = document.createElement('button');
       remove.className = 'mini ghost';
       remove.textContent = 'Delete';
+      remove.className = 'mini ghost sog-btn';
       remove.addEventListener('click', () => {
+        if (remove.dataset.confirm === '1') { runMemory('delete ' + item.id); return; }
+        remove.dataset.confirm = '1';
+        remove.dataset.state = 'confirm';
         remove.textContent = 'Confirm delete';
-        remove.onclick = () => runMemory('delete ' + item.id);
+        window.clearTimeout(remove._t);
+        remove._t = window.setTimeout(() => { remove.dataset.confirm=''; remove.dataset.state=''; remove.textContent='Delete'; }, 2500);
       });
       actions.appendChild(remove);
       card.appendChild(actions);
@@ -497,6 +673,8 @@
     } catch (error) {
       $('networkStatus').textContent = 'Offline / service unavailable';
       setOrb('offline', 'ASH service is unavailable');
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -523,6 +701,8 @@
         try { nativeBridge.speak(result.reply || ''); } finally { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); }
       } else if (window.ashVoiceMode && 'speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(result.reply || '');
+        const v = Number(localStorage.getItem('ash-tts-volume'));
+        utterance.volume = Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 0.8;
         utterance.onend = () => { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); };
         speechSynthesis.speak(utterance);
       } else window.ashVoiceMode = false;
@@ -559,19 +739,19 @@
   $('voice').addEventListener('click', () => {
     const nativeBridge = window.ASHNative;
     if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {
-      window.ashVoiceMode = true; setOrb('listening', 'Listening…'); $('voice').disabled = true;
+      window.ashVoiceMode = true; setOrb('listening', 'Listening…'); setVoiceUi('listening','Listening… speak now'); $('voice').disabled = true;
       const ok = nativeBridge.startVoiceInput();
-      if (!ok) { $('voice').disabled = false; window.ashVoiceMode = false; setOrb('error', 'Voice input unavailable'); addMessage('ash', 'Voice input is unavailable. Check microphone permission or type a message.'); }
+      if (!ok) { $('voice').disabled = false; window.ashVoiceMode = false; setOrb('error', 'Voice input unavailable'); setVoiceUi('idle','Voice input unavailable'); addMessage('ash', 'Voice input is unavailable. Check microphone permission or type a message.'); }
       return;
     }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) { addMessage('ash', 'Voice input is not supported by this browser. You can still type a message.'); return; }
+    if (!Recognition) { setVoiceUi('idle','Voice unavailable in this browser (type instead)'); addMessage('ash', 'Voice input is not supported by this browser. You can still type a message.'); return; }
     const recognition = new Recognition(); recognition.lang = navigator.language || 'en-US'; recognition.interimResults = false;
-    window.ashVoiceMode = true; setOrb('listening', 'Listening…'); $('voice').disabled = true;
-    recognition.onresult = (event) => { $('input').value = event.results[0][0].transcript; $('composer').requestSubmit(); };
-    recognition.onerror = () => { window.ashVoiceMode = false; setOrb('error', 'Voice input failed'); addMessage('ash', 'Voice input failed. Check microphone permission or type your message.'); };
-    recognition.onend = () => { $('voice').disabled = false; if (!$('composer').classList.contains('busy')) setOrb('idle', 'ASH is ready'); };
-    try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); }
+    window.ashVoiceMode = true; setOrb('listening', 'Listening…'); setVoiceUi('listening','Listening… speak now'); $('voice').disabled = true;
+    recognition.onresult = (event) => { $('input').value = event.results[0][0].transcript; setVoiceUi('sent','Voice captured. Sending…'); $('composer').requestSubmit(); };
+    recognition.onerror = () => { window.ashVoiceMode = false; setOrb('error', 'Voice input failed'); setVoiceUi('idle','Voice input error'); addMessage('ash', 'Voice input failed. Check microphone permission or type your message.'); };
+    recognition.onend = () => { $('voice').disabled = false; if (!$('composer').classList.contains('busy')) { setOrb('idle', 'ASH is ready'); if (($('voiceState')?.textContent||'').includes('Listening')) setVoiceUi('idle','Voice idle'); } };
+    try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); setVoiceUi('idle','Voice input unavailable'); }
   });
   // Called from the Android shell (ASHNative) with speech-recognition results.
   // Called by the Android shell when speech recognition fails or returns nothing.
@@ -579,6 +759,7 @@
     window.ashVoiceMode = false;
     $('voice').disabled = false;
     setOrb('idle', 'ASH is ready');
+    setVoiceUi('idle','Voice input unavailable');
   };
 
   window.ashNativeVoiceResult = (text, isFinal) => {
@@ -587,18 +768,21 @@
     if (isFinal) {
       $('voice').disabled = false;
       setOrb('idle', 'ASH is ready');
+      setVoiceUi('sent','Voice captured. Sending…');
       $('composer').requestSubmit();
     }
   };
   const payBtn = $('razorpayPay');
   if (payBtn) {
     payBtn.hidden = true;
-    api('/api/payments/config').then((config) => {
-      if (config && config.provider === 'razorpay') {
-        payBtn.hidden = false;
-        payBtn.title = `Optional payment (${config.currency || 'INR'} ${(config.amount_minor || 0) / 100})`;
-      }
-    }).catch(() => { /* No payment provider configured; keep hidden. */ });
+    if (!STATIC_PREVIEW) {
+      api('/api/payments/config').then((config) => {
+        if (config && config.provider === 'razorpay') {
+          payBtn.hidden = false;
+          payBtn.title = `Optional payment (${config.currency || 'INR'} ${(config.amount_minor || 0) / 100})`;
+        }
+      }).catch(() => { /* No payment provider configured; keep hidden. */ });
+    }
     payBtn.addEventListener('click', async () => {
       if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
       try {
@@ -860,7 +1044,12 @@
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });
-  try { if (localStorage.getItem('ash-theme') === 'light') applyTheme(true); } catch { /* Keep the default dark theme. */ }
+  try {
+    if (localStorage.getItem('ash-theme') === 'light') applyTheme(true);
+    const savedText = Number(localStorage.getItem('ash-ui-text') || 100);
+    if (Number.isFinite(savedText) && savedText >= 90 && savedText <= 120) document.documentElement.style.fontSize = savedText + '%';
+    window.ashTtsVolume = Math.max(0, Math.min(1, Number(localStorage.getItem('ash-tts-volume') ?? 80) / 100));
+  } catch { /* Keep defaults. */ }
 
   if ('serviceWorker' in navigator && IS_LOOPBACK_HOST && !STATIC_PREVIEW) {
     navigator.serviceWorker.register('/sw.js').catch(() => {

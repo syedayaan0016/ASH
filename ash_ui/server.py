@@ -1,15 +1,19 @@
 """Zero-dependency, loopback-only HTTP interface for ASH v0.9.
 
 No external packages, no cloud service and no device permissions are required.
-The UI is served from ``ash_ui/web/index.html`` with stdlib ``http.server``.
+The UI is served from the repo-root ``frontend/`` directory with stdlib
+``http.server`` (``ash_ui/web`` remains a fallback for older installs).
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import re
 import secrets
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,9 +27,30 @@ from core import __version__
 from core.assistant import LAST_CONTEXT, chat, handle_memory_command
 from core.memory import list_memories, load_profile
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+_LEGACY_WEB_DIR = Path(__file__).resolve().parent / "web"
+_REPO_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+WEB_DIR = _REPO_FRONTEND_DIR if _REPO_FRONTEND_DIR.is_dir() else _LEGACY_WEB_DIR
+# Whitelisted static assets: path -> media type. Anything else is not served.
+STATIC_TEXT = {
+    "/js/api.js": "application/javascript; charset=utf-8",
+    "/js/chat.js": "application/javascript; charset=utf-8",
+    "/js/app.js": "application/javascript; charset=utf-8",
+    "/css/theme.css": "text/css; charset=utf-8",
+    "/css/glass.css": "text/css; charset=utf-8",
+    "/css/responsive.css": "text/css; charset=utf-8",
+    "/css/components.css": "text/css; charset=utf-8",
+    "/manifest.json": "application/manifest+json; charset=utf-8",
+    "/sw.js": "application/javascript; charset=utf-8",
+}
+STATIC_BYTES = {
+    "/assets/icons/icon-192.png": "image/png",
+    "/assets/icons/icon-512.png": "image/png",
+    "/assets/logo.svg": "image/svg+xml",
+}
 MAX_BODY = 16_000
 SESSION_TOKEN = secrets.token_urlsafe(24)
+SERVER_CONTROL_HEADER = "X-ASH-Server-Control"
+SERVER_CONTROL_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _IMAGE_CALLS = {}
 _IMAGE_LOCK = threading.Lock()
 IMAGE_RATE_LIMIT = 2
@@ -211,9 +236,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        if self.headers.get("Origin") == "null" and self._host_allowed():
-            # The offline file:// page needs to poll /api/status to reconnect.
-            self.send_header("Access-Control-Allow-Origin", "null")
         self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
@@ -239,10 +261,42 @@ class Handler(BaseHTTPRequestHandler):
             and origin_port == host_port
         )
 
+    def _server_control_authorized(self) -> bool:
+        """Authenticate a private daemon control call from this loopback socket."""
+        expected = getattr(self.server, "ash_control_token", None)
+        supplied = self.headers.get(SERVER_CONTROL_HEADER, "")
+        if (not expected or not SERVER_CONTROL_TOKEN_RE.fullmatch(supplied)
+                or not hmac.compare_digest(supplied, expected)):
+            return False
+        try:
+            peer = ipaddress.ip_address(self.client_address[0])
+            bound = ipaddress.ip_address(self.server.server_address[0])
+            host = urlsplit("//" + self.headers.get("Host", ""))
+        except (ValueError, IndexError, TypeError):
+            return False
+        if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped:
+            peer = peer.ipv4_mapped
+        if not peer.is_loopback or not bound.is_loopback:
+            return False
+        if (host.username is not None or host.password is not None or host.path
+                or host.query or host.fragment):
+            return False
+        allowed_hosts = {bound.compressed}
+        if bound.is_loopback:
+            allowed_hosts.add("localhost")
+        port = host.port or 80
+        return (
+            (host.hostname or "").lower() in allowed_hosts
+            and port == self.server.server_port
+        )
+
     def _reject_cross_site(self) -> bool:
-        """Return True (and answer 403/415) when the request must not be handled."""
+        """Reject rebinding hosts and explicit origins outside this loopback app."""
         if not self._host_allowed():
             self._json(403, {"error": "forbidden host"})
+            return True
+        if not self._origin_allowed():
+            self._json(403, {"error": "cross-origin request rejected"})
             return True
         return False
 
@@ -274,28 +328,40 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            self._send(200, index_html().replace("__ASH_TOKEN__", SESSION_TOKEN),
+            try:
+                html = index_html()
+            except OSError:
+                self._json(503, {"error": "Frontend shell is unavailable."})
+                return
+            self._send(200, html.replace("__ASH_TOKEN__", SESSION_TOKEN),
                        "text/html; charset=utf-8")
-        elif path == "/app.js":
-            self._send(
-                200,
-                (WEB_DIR / "app.js").read_text(encoding="utf-8"),
-                "application/javascript; charset=utf-8",
-            )
-        elif path == "/manifest.webmanifest":
-            self._send(
-                200,
-                (WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"),
-                "application/manifest+json; charset=utf-8",
-            )
-        elif path == "/sw.js":
-            self._send(
-                200,
-                (WEB_DIR / "sw.js").read_text(encoding="utf-8"),
-                "application/javascript; charset=utf-8",
-            )
-        elif path in ("/icon-192.png", "/icon-512.png"):
-            self._send(200, (WEB_DIR / path.lstrip("/")).read_bytes(), "image/png")
+        elif path in STATIC_TEXT or path == "/manifest.webmanifest":
+            # /manifest.webmanifest stays a read-only alias for older installs.
+            target = "/manifest.json" if path == "/manifest.webmanifest" else path
+            try:
+                body = (WEB_DIR / target.lstrip("/")).read_text(encoding="utf-8")
+            except OSError:
+                self._json(404, {"error": "Static asset not found."})
+                return
+            self._send(200, body, STATIC_TEXT[target])
+        elif path in STATIC_BYTES:
+            try:
+                body = (WEB_DIR / path.lstrip("/")).read_bytes()
+            except OSError:
+                self._json(404, {"error": "Static asset not found."})
+                return
+            self._send(200, body, STATIC_BYTES[path])
+        elif path == "/api/server/health":
+            if not self._server_control_authorized():
+                self._json(401, {"error": "Missing or invalid server control token."})
+                return
+            instance_id = getattr(self.server, "ash_instance_id", None)
+            if not instance_id:
+                self._json(404, {"error": "Daemon control is not enabled."})
+                return
+            with self.server.ash_shutdown_lock:
+                state = self.server.ash_state
+            self._json(200, {"instance_id": instance_id, "state": state})
         elif path == "/api/status":
             self._json(200, status_payload())
         elif path == "/api/payments/config":
@@ -308,14 +374,68 @@ class Handler(BaseHTTPRequestHandler):
                     "amount_minor": config["amount_minor"],
                     "live": config["live"],
                 })
-            except Exception as error:
-                self._json(200, {"provider": "unavailable", "error": str(error)[:200]})
+            except Exception:
+                # Do not leak internal config/path details to the browser.
+                self._json(200, {"provider": "unavailable", "error": "Payment configuration unavailable."})
         elif path == "/api/capabilities":
             from providers.capabilities import all_capabilities
             self._json(200, all_capabilities())
         elif path == "/api/personality":
             from core.personality import public_profile
             self._json(200, public_profile())
+        elif path == "/api/about":
+            from core.memory import PROFILE_FILE as _memory_file
+            self._json(200, {
+                "name": "ASH",
+                "version": __version__,
+                "release": "Liquid Glass Beta",
+                "developer": "ASH Project (open-source project; see repository for maintainers)",
+                "contact": "Set by the operator/deployer. No contact email is bundled in this build.",
+                "license": "See LICENSE in the repository.",
+                "local_first": True,
+                "data_storage": "Local device memory directory (operator-managed)",
+                "notes": [
+                    "ASH runs locally on this device. The interface is served on loopback only.",
+                    "Memory is stored locally in the memory/ directory on this device.",
+                    "Chat/provider requests may be sent to the AI provider you configure; local providers keep data on-device.",
+                    "No analytics or tracking cookies are built into this local interface.",
+                    "Payments are optional and, when configured, are handled by the selected payment provider.",
+                ],
+            })
+        elif path == "/api/memory/export":
+            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
+            from core.memory import export_profile
+            try:
+                payload = export_profile()
+            except Exception:
+                self._json(503, {"error": "Memory export unavailable."})
+                return
+            data = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="ash-memory-export.json"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == "/api/images/history":
+            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
+            from providers.image_history import ImageHistoryError, list_images
+            try:
+                raw_limit = parse_qs(urlsplit(self.path).query).get("limit", ["50"])[0]
+                self._json(200, {"images": list_images(limit=raw_limit)})
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:200]})
+            except (ImageHistoryError, OSError):
+                self._json(503, {"error": "Local image history is unavailable."})
         elif path.startswith("/generated/"):
             name = path.rsplit("/", 1)[-1]
             if not name or "/" in name or ".." in name or not name.endswith((".png", ".jpg", ".jpeg")):
@@ -381,8 +501,10 @@ class Handler(BaseHTTPRequestHandler):
                     "items": list_memories(),
                     "enabled": bool(load_profile().get("enabled", False)),
                 })
-            except (OSError, ValueError) as error:
-                self._json(200, {"items": [], "warning": str(error)})
+            except ValueError as error:
+                self._json(200, {"items": [], "warning": str(error)[:200]})
+            except OSError:
+                self._json(200, {"items": [], "warning": "Memory is unavailable."})
         elif path == "/api/workers":
             self._collection("workers", dev.list_workers, {})
         elif path == "/api/tasks":
@@ -399,8 +521,10 @@ class Handler(BaseHTTPRequestHandler):
                     (SESSION_TOKEN + content["file"]).encode()
                 ).hexdigest()[:32]
                 self._json(200, content)
-            except (OSError, ValueError) as error:
-                self._json(400, {"error": str(error)})
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+            except OSError:
+                self._json(404, {"error": "Proposal not available."})
         else:
             self._json(404, {"error": "not found"})
 
@@ -418,6 +542,29 @@ class Handler(BaseHTTPRequestHandler):
             self._json(415, {"reply": "Content-Type must be application/json."})
             return
         path = urlparse(self.path).path
+        if path == "/api/server/shutdown":
+            payload = self._read_json()
+            if payload is None:
+                self._json(400, {"error": "Invalid shutdown request."})
+                return
+            if not self._server_control_authorized():
+                self._json(401, {"error": "Missing or invalid server control token."})
+                return
+            instance_id = getattr(self.server, "ash_instance_id", None)
+            if not instance_id or payload.get("instance_id") != instance_id:
+                self._json(409, {"error": "Daemon instance does not match."})
+                return
+            with self.server.ash_shutdown_lock:
+                schedule_shutdown = not self.server.ash_shutdown_scheduled
+                self.server.ash_shutdown_scheduled = True
+                self.server.ash_state = "stopping"
+            self._json(202, {"instance_id": instance_id, "state": "stopping"})
+            if schedule_shutdown:
+                threading.Thread(
+                    target=self.server.shutdown, daemon=True,
+                ).start()
+            return
+
         if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
             self._json(401, {"error": "Missing or invalid session token."})
             return
@@ -521,6 +668,30 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"personality": profile})
             return
 
+        if path == "/api/images/history/delete":
+            from providers.image_history import ImageHistoryError, delete_image
+            from providers.images import OUTPUT_DIR
+            if payload.get("confirm") is not True:
+                self._json(400, {
+                    "error": "Explicit image deletion confirmation is required."
+                })
+                return
+            try:
+                deleted = delete_image(
+                    payload.get("image_id"), output_dir=OUTPUT_DIR,
+                )
+            except (ImageHistoryError, OSError):
+                self._json(503, {"error": "Local image history is unavailable."})
+                return
+            except (TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)[:200]})
+                return
+            if not deleted:
+                self._json(404, {"error": "Image history entry was not found."})
+                return
+            self._json(200, {"deleted": True})
+            return
+
         if path == "/api/images/generate":
             from providers.images import ImageError, generate_image
             if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
@@ -538,7 +709,9 @@ class Handler(BaseHTTPRequestHandler):
                 recent.append(now)
                 _IMAGE_CALLS[SESSION_TOKEN] = recent
             if payload.get("confirm") is not True:
-                self._json(400, {"error": "Image generation spends paid credits; confirm explicitly."})
+                self._json(400, {
+                    "error": "Explicit image-generation confirmation is required."
+                })
                 return
             prompt = payload.get("prompt")
             size = payload.get("size", "1024x1024")
@@ -621,8 +794,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 reply = handle_memory_command("/memory " + command)
                 items = list_memories()
-            except (OSError, ValueError) as error:
-                reply = f"Memory error: {error}"
+            except ValueError as error:
+                reply = f"Memory error: {str(error)[:200]}"
+                items = []
+            except OSError:
+                reply = "Memory is unavailable right now."
                 items = []
             self._json(200, {"reply": reply, "items": items})
             return
@@ -640,8 +816,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 record = decide_proposal(file, decision)
-            except (OSError, ValueError) as error:
-                self._json(400, {"error": str(error)})
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError:
+                self._json(503, {"error": "Proposal update unavailable."})
                 return
             self._json(200, {"decision": record})
             return
@@ -656,8 +835,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 task = add_task(title.strip(), description.strip())
-            except (OSError, ValueError) as error:
-                self._json(400, {"error": str(error)})
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError:
+                self._json(503, {"error": "Task storage unavailable."})
                 return
             self._json(201, {"task": task})
             return
@@ -665,10 +847,29 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
 
-def create_server(host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
+class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def create_server(host: str = "127.0.0.1", port: int = 0, *,
+                  instance_id: str | None = None,
+                  control_token: str | None = None) -> ThreadingHTTPServer:
     """Create a loopback-only server; port 0 picks a free port for tests."""
     if host not in ALLOWED_HOSTS:
         raise ValueError(
             f"ASH only binds to loopback ({', '.join(sorted(ALLOWED_HOSTS))}); got {host!r}"
         )
-    return ThreadingHTTPServer((host, port), Handler)
+    if bool(instance_id) != bool(control_token):
+        raise ValueError("Daemon instance and control token must be supplied together.")
+    if instance_id and not re.fullmatch(r"[0-9a-f]{32}", instance_id):
+        raise ValueError("Invalid daemon instance id.")
+    if control_token and not SERVER_CONTROL_TOKEN_RE.fullmatch(control_token):
+        raise ValueError("Invalid daemon control token.")
+    server_type = _IPv6ThreadingHTTPServer if host == "::1" else ThreadingHTTPServer
+    server = server_type((host, port), Handler)
+    server.ash_instance_id = instance_id
+    server.ash_control_token = control_token
+    server.ash_shutdown_lock = threading.Lock()
+    server.ash_shutdown_scheduled = False
+    server.ash_state = "running"
+    return server

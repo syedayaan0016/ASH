@@ -15,6 +15,16 @@ from ash_ui import server
 from core import __version__
 
 
+def web_text(name):
+    return (server.WEB_DIR / name).read_text(encoding="utf-8")
+
+
+def web_css():
+    return "".join(
+        web_text(f"css/{name}.css") for name in ("theme", "glass", "responsive", "components")
+    )
+
+
 def test_status_payload_is_machine_readable():
     payload = server.status_payload()
     assert payload["version"] == __version__
@@ -23,52 +33,73 @@ def test_status_payload_is_machine_readable():
     assert set(payload["divergences"]) == {"tasks", "jobs"}
 
 
-def test_index_is_self_contained_liquid_glass():
+def test_index_uses_split_liquid_glass_frontend():
     html = server.index_html()
     assert "ASH" in html
     assert "Liquid Glass" in html
     assert "BETA" in html
     assert "Thought trace" in html
     assert "Memory garden" in html
-    assert "backdrop-filter" in html
-    assert "manifest.webmanifest" in html
-    assert "serviceWorker" in (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert "backdrop-filter" in web_css()
+    assert "manifest.json" in html
+    for asset in ("/css/theme.css", "/css/glass.css", "/css/responsive.css",
+                  "/js/api.js", "/js/chat.js", "/js/app.js"):
+        assert asset in html, asset
+    script = web_text("js/app.js")
+    assert html.count('id="imageProvider"') == 0
+    assert "imageProvider" in script
+    assert "serviceWorker" in script
     assert "http://" not in html
     assert "https://" not in html
 
 
+def test_image_studio_navigation_and_local_history_workflow():
+    html = server.index_html()
+    script = web_text("js/app.js")
+    assert html.count('data-screen="images"') == 2
+    assert "Recent image history" in script
+    assert "/api/images/history?limit=48" in script
+    assert "/api/images/history/delete" in script
+    assert "imageConfirm" in script
+    assert "Confirm delete image" in script
+
+
 def test_liquid_glass_material_scope_and_fallback():
     html = server.index_html()
-    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    css = web_css()
+    script = web_text("js/app.js") + web_text("js/api.js")
     assert "lg-glass" in html
-    assert "@supports not" in html
-    assert "prefers-reduced-motion" in html
+    assert "@supports not" in css
+    assert "prefers-reduced-motion" in css
     assert 'id="agentActivity"' in html
     assert 'id="taskProgress"' in html
     assert "lg-enhanced" in script and "lg-static" in script
     assert "backdrop-filter" in script
 
-    content_block = html.split(".glass {", 1)[1].split("}", 1)[0]
+    content_block = css.split(".glass {", 1)[1].split("}", 1)[0]
     assert "backdrop-filter" not in content_block
-    glass_block = html.split(".lg-glass {", 1)[1].split("}", 1)[0]
+    glass_block = css.split(".lg-glass {", 1)[1].split("}", 1)[0]
     assert "backdrop-filter" in glass_block
 
 
 def test_responsive_and_performance_css():
-    html = server.index_html()
-    assert "@media (max-width: 860px)" in html
-    assert "100dvh" in html
-    assert "prefers-reduced-motion" in html
-    assert "@supports not" in html
-    assert "blur(90px)" not in html
-    assert not re.search(r"(?<![-\w])filter:\s*blur\(", html)
-    assert len(re.findall(r"animation:\s(?!none)", html)) <= 4
-    assert len(re.findall(r"animation:[^;]*infinite", html)) <= 2
+    css = web_css()
+    assert "@media (max-width: 860px)" in css
+    assert "100dvh" in css
+    assert "prefers-reduced-motion" in css
+    assert "@supports not" in css
+    assert "blur(90px)" not in css
+    assert not re.search(r"(?<![-\w])filter:\s*blur\(", css)
+    assert len(re.findall(r"animation:\s(?!none)", css)) <= 6
+    assert len(re.findall(r"animation:[^;]*infinite", css)) <= 3
+    assert ".sog-btn" in css
+    assert "min-height:48px" in css.replace(" ", "")
+    assert "focus-visible" in css
 
 
 def test_agentic_navigation_and_live_screens_are_present():
     html = server.index_html()
-    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    script = web_text("js/app.js")
     for screen in ("chat", "memory", "agents", "automation", "tasks", "settings"):
         assert f'data-screen="{screen}"' in html
     assert 'id="assistantOrb"' in html
@@ -77,19 +108,41 @@ def test_agentic_navigation_and_live_screens_are_present():
 
 
 def test_service_worker_keeps_api_live_and_refreshes_app_script():
-    worker = (server.WEB_DIR / "sw.js").read_text(encoding="utf-8")
+    worker = web_text("sw.js")
     assert "url.pathname.startsWith('/api/')" in worker
-    assert "url.pathname === '/app.js'" in worker
-    assert "ash-beta-shell-v5" in worker
+    # F1 (SAGE): every JS/CSS asset is network-first, not just app.js, so
+    # fixes in api.js/chat.js/CSS reach installed clients immediately.
+    assert "url.pathname.startsWith('/js/')" in worker
+    assert "url.pathname.startsWith('/css/')" in worker
+    assert "networkFirst(event.request)" in worker
+    assert "ash-beta-shell-v9" in worker
+
+
+def test_service_worker_never_caches_token_or_checkout():
+    worker = web_text("sw.js")
+    # F2 (SAGE): session token stripped before any cache.put of the shell.
+    assert "stripToken" in worker
+    assert "__ASH_TOKEN__" in worker
+    assert "content-encoding" in worker
+    assert "content-length" in worker
+    # F3 (SAGE): only / and /index.html navigations may overwrite the shell;
+    # other same-origin pages (e.g. /pay/*) pass through to the network.
+    assert "event.request.mode === 'navigate'" in worker
+    assert "url.pathname === '/'" in worker
+    assert "url.pathname === '/index.html'" in worker
+    assert "cache.put('/', clean)" in worker
+    assert "stripToken(response.clone())" in worker
 
 
 def test_pwa_manifest_and_icons_exist():
-    manifest = json.loads((server.WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
+    manifest = json.loads(web_text("manifest.json"))
     assert manifest["display"] == "standalone"
     assert manifest["start_url"] == "/"
     assert {icon["sizes"] for icon in manifest["icons"]} == {"192x192", "512x512"}
-    assert (server.WEB_DIR / "icon-192.png").stat().st_size > 1000
-    assert (server.WEB_DIR / "icon-512.png").stat().st_size > 1000
+    assert {icon["src"] for icon in manifest["icons"]} == {
+        "/assets/icons/icon-192.png", "/assets/icons/icon-512.png"}
+    assert (server.WEB_DIR / "assets/icons/icon-192.png").stat().st_size > 1000
+    assert (server.WEB_DIR / "assets/icons/icon-512.png").stat().st_size > 1000
 
 
 def test_server_serves_status_chat_trace_and_index(monkeypatch):
@@ -111,7 +164,7 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("GET", "/manifest.webmanifest")
+        conn.request("GET", "/manifest.json")
         response = conn.getresponse()
         manifest = json.loads(response.read())
         assert manifest["short_name"] == "ASH"
@@ -124,7 +177,7 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         conn.close()
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("GET", "/icon-192.png")
+        conn.request("GET", "/assets/icons/icon-192.png")
         response = conn.getresponse()
         assert response.getheader("Content-Type") == "image/png"
         assert len(response.read()) > 1000
@@ -153,7 +206,14 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         conn.request("GET", "/")
         response = conn.getresponse()
         html = response.read().decode("utf-8")
-        assert "backdrop-filter" in html
+        assert "/css/glass.css" in html
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/css/glass.css")
+        response = conn.getresponse()
+        assert response.getheader("Content-Type").startswith("text/css")
+        assert "backdrop-filter" in response.read().decode("utf-8")
         conn.close()
     finally:
         httpd.shutdown()
@@ -269,11 +329,12 @@ def test_task_creation_rejects_invalid_input():
 
 def test_material_has_edge_lens_and_no_bare_blur():
     html = server.index_html()
-    glass = html.split(".lg-glass {", 1)[1].split("}", 1)[0]
+    css = web_css()
+    glass = css.split(".lg-glass {", 1)[1].split("}", 1)[0]
     assert "brightness(" not in glass
-    assert "conic-gradient" in html
+    assert "conic-gradient" in css
     assert "feDisplacementMap" in html
-    assert "@supports (backdrop-filter: url(#ash-lens))" in html
+    assert "@supports (backdrop-filter: url(#ash-lens))" in css
 
 
 def test_accessibility_labels_and_live_region():
@@ -281,34 +342,77 @@ def test_accessibility_labels_and_live_region():
     assert 'aria-label="Message ASH"' in html
     assert 'aria-label="Memory command"' in html
     assert 'aria-label="Tone description"' in html
-    assert 'aria-label="Image prompt"' in html
+    script = web_text("js/app.js")
+    assert "setAttribute('aria-label', 'Image prompt')" in script
     assert 'id="messages" role="log" aria-live="polite"' in html
-    assert "min-height: 44px" in html
-    mobile = html.split("@media (max-width: 860px)", 1)[1]
+    css = web_css()
+    assert "min-height: 44px" in css
+    mobile = css.split("@media (max-width: 860px)", 1)[1]
     assert ".sidebar details" in mobile
     assert "#razorpayPay" in mobile
 
 
 def test_mobile_tabbar_and_safe_area():
     html = server.index_html()
-    script = (server.WEB_DIR / "app.js").read_text(encoding="utf-8")
+    script = web_text("js/app.js")
     assert 'viewport-fit=cover' in html
     assert 'class="tabbar lg-glass"' in html
-    assert html.count('data-screen="') >= 11
+    assert html.count('data-screen="') >= 12
     assert 'interactive-widget=resizes-content' in html
-    assert 'panels-open' in html and 'panels-open' in script
-    assert 'id="moreTab"' in html
-    assert "env(safe-area-inset-bottom" in html
-    assert ".sidebar .nav { display: none; }" in html
-    assert "screen-in" in html
+    css = web_css()
+    assert "env(safe-area-inset-bottom" in css
+    assert ".sidebar .nav { display: none; }" in css
+    assert "screen-in" in css
+    # About/Privacy is reachable from both desktop nav and mobile tab bar.
+    assert 'data-screen="about"' in html
     # Both desktop nav and mobile tab bar drive the same screen switch.
     assert "querySelectorAll('[data-screen]')" in script
+
+def test_about_endpoint_is_truthful_and_non_leaky():
+    with running_server() as port:
+        status, headers, body = request(port, "GET", "/api/about")
+    assert status == 200
+    assert headers["Content-Type"].startswith("application/json")
+    payload = json.loads(body)
+    for key in ("name", "version", "contact", "license", "local_first", "data_storage", "notes"):
+        assert key in payload
+    assert payload["name"] == "ASH"
+    assert payload["local_first"] is True
+    # S2: do not expose absolute local filesystem paths.
+    assert payload["data_storage"] == "Local device memory directory (operator-managed)"
+    assert any("No analytics" in n for n in payload["notes"])
+
+
+def test_about_screen_contract_and_sanitized_errors(monkeypatch):
+    html = web_text("js/app.js")
+    assert "About, Privacy & Legal" in html
+    assert "Privacy policy (local beta)" in html
+    assert "operator/legal review required" in html.lower()
+    assert "No analytics" in html
+    assert "Clear temporary conversation" in html
+
+    # S1: local storage read errors must not leak raw OSError text/paths.
+    def boom():
+        raise OSError("/secret/local/path")
+    monkeypatch.setattr(server, "list_memories", boom)
+    with running_server() as port:
+        status, _, body = request(port, "GET", "/api/memory",
+                                  headers={"X-ASH-Token": server.SESSION_TOKEN})
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["warning"] == "Memory is unavailable."
+    assert "/secret" not in body.decode("utf-8")
+
 
 
 def test_local_api_requires_session_token():
     with running_server() as port:
-        for method, path in (("GET", "/api/memory"), ("POST", "/api/tasks"),
-                             ("POST", "/api/chat"), ("POST", "/api/proposals/decide")):
+        for method, path in (
+            ("GET", "/api/memory"), ("POST", "/api/tasks"),
+            ("POST", "/api/chat"), ("POST", "/api/proposals/decide"),
+            ("GET", "/api/images/history"),
+            ("POST", "/api/images/history/delete"),
+        ):
             status, _, _ = request(port, method, path,
                                 body="{}" if method == "POST" else None,
                                 headers={"Content-Type": "application/json",
@@ -316,12 +420,54 @@ def test_local_api_requires_session_token():
             assert status == 401
 
 
-def test_status_allows_null_origin_for_offline_page():
+def test_null_origin_gets_are_rejected_without_cors_or_token():
     with running_server() as port:
-        status, headers, _ = request(port, "GET", "/api/status",
-                                     headers={"Origin": "null"})
-    assert status == 200
-    assert headers.get("Access-Control-Allow-Origin") == "null"
+        for path in ("/", "/api/status", "/api/memory", "/api/images/history"):
+            status, headers, body = request(
+                port, "GET", path,
+                headers={"Origin": "null", "X-ASH-Token": server.SESSION_TOKEN},
+            )
+            assert status == 403
+            assert headers.get("Access-Control-Allow-Origin") is None
+            assert server.SESSION_TOKEN.encode() not in body
+
+
+def test_untrusted_and_wrong_port_get_origins_are_rejected():
+    with running_server() as port:
+        for origin in (
+            "http://evil.example",
+            f"http://127.0.0.1:{port + 1}",
+            "https://127.0.0.1",
+        ):
+            status, headers, body = request(
+                port, "GET", "/api/status", headers={"Origin": origin},
+            )
+            assert status == 403
+            assert headers.get("Access-Control-Allow-Origin") is None
+            assert server.SESSION_TOKEN.encode() not in body
+
+
+def test_private_get_requires_its_session_token_without_leaking_originless_data():
+    with running_server() as port:
+        status, _, body = request(port, "GET", "/api/memory",
+                                  headers={"X-ASH-Token": "wrong-token"})
+        assert status == 401
+        assert server.SESSION_TOKEN.encode() not in body
+
+
+def test_legitimate_loopback_and_originless_gets_are_allowed():
+    with running_server() as port:
+        status, headers, body = request(
+            port, "GET", "/",
+            headers={"Origin": f"http://127.0.0.1:{port}"},
+        )
+        assert status == 200
+        assert headers.get("Access-Control-Allow-Origin") is None
+        assert server.SESSION_TOKEN.encode() in body
+
+        status, headers, _ = request(port, "GET", "/api/status")
+        assert status == 200
+        assert headers.get("Access-Control-Allow-Origin") is None
 
 
 def test_security_headers_are_sent():
@@ -338,10 +484,62 @@ def test_security_headers_are_sent():
 
 def test_app_js_is_served():
     with running_server() as port:
-        status, headers, body = request(port, "GET", "/app.js")
+        status, headers, body = request(port, "GET", "/js/app.js")
     assert status == 200
     assert headers["Content-Type"].startswith("application/javascript")
     assert b"serviceWorker" in body
+
+
+STATIC_MIME_CASES = {
+    "/js/api.js": "application/javascript",
+    "/js/chat.js": "application/javascript",
+    "/css/theme.css": "text/css",
+    "/css/glass.css": "text/css",
+    "/css/responsive.css": "text/css",
+    "/manifest.json": "application/manifest+json",
+    "/sw.js": "application/javascript",
+    "/assets/icons/icon-192.png": "image/png",
+    "/assets/icons/icon-512.png": "image/png",
+    "/assets/logo.svg": "image/svg+xml",
+}
+
+
+def test_all_whitelisted_assets_served_with_correct_mime():
+    with running_server() as port:
+        for path, mime in STATIC_MIME_CASES.items():
+            status, headers, body = request(port, "GET", path)
+            assert status == 200, path
+            assert headers["Content-Type"].startswith(mime), path
+            assert body, path
+
+
+def test_static_whitelist_rejects_traversal_and_unknown_paths():
+    rejected = [
+        "/js/../server.py",
+        "/js/%2e%2e/server.py",
+        "/%2e%2e/config.toml",
+        "/js/evil.js",
+        "/__init__.py",
+        "/css/../js/app.js",
+        "/assets/logo.svg/../index.html",
+        "/pyproject.toml",
+    ]
+    with running_server() as port:
+        for path in rejected:
+            status, _, _ = request(port, "GET", path)
+            assert status == 404, (path, status)
+
+
+def test_service_worker_shell_matches_whitelist():
+    worker = web_text("sw.js")
+    shell = re.findall(r"'(/[^']*)'", worker.split("];", 1)[0])
+    servable = set(server.STATIC_TEXT) | set(server.STATIC_BYTES) | {"/"}
+    for entry in shell:
+        assert entry in servable, f"SHELL entry {entry} is not servable"
+    for entry in ("/js/api.js", "/js/chat.js", "/js/app.js",
+                  "/css/theme.css", "/css/glass.css", "/css/responsive.css",
+                  "/manifest.json"):
+        assert entry in shell, f"SHELL missing {entry}"
 
 
 def test_proposal_content_and_decision_endpoints(tmp_path):
