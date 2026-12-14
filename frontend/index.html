@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>ASH · Liquid Glass</title>
+<meta name="description" content="ASH is a local-first personal AI assistant. This beta interface runs on your device and gives you control over memory, providers, and automation.">
+<meta name="ash-token" content="__ASH_TOKEN__">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#03050d">
+<link rel="stylesheet" href="/css/theme.css">
+<link rel="stylesheet" href="/css/glass.css">
+<link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="ash-lens" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="1" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="6" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+  <div class="lg-backdrop one"></div>
+  <div class="lg-backdrop two"></div>
+  <div class="lg-backdrop three"></div>
+
+  <div id="previewBanner" class="preview-banner" hidden role="status" aria-live="polite">
+    <strong>Static UI preview — local backend unavailable.</strong> Features and data are not active on this host (chat, memory, tasks, images, payments, export, live status). This hosted preview is not a private local ASH session. For real use, run ASH locally on your own device.
+  </div>
+  <div class="app">
+    <aside class="glass sidebar">
+      <button type="button" class="brand brand-home" id="brandHome" aria-label="Go to ASH home">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M32 8 C26 18 18 20 10 18 C14 26 12 34 8 40 C16 38 22 42 26 50 C28 45 30 44 32 44 C34 44 36 45 38 50 C42 42 48 38 56 40 C52 34 50 26 54 18 C46 20 38 18 32 8 Z"
+                fill="none" stroke="#67f0ff" stroke-width="2.4" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand-copy">
+          <h1>ASH <span class="beta">BETA</span></h1>
+          <small>AUTONOMOUS SMART HELPER · LIQUID GLASS</small>
+        </span>
+      </button>
+
+      <nav class="nav lg-glass" aria-label="ASH navigation">
+        <button data-screen="chat" aria-label="Home and chat" aria-current="page">⌂ <span>Home / Chat</span></button>
+        <button data-screen="memory" aria-label="Memory">◉ <span>Memory</span></button>
+        <button data-screen="agents" aria-label="Agents">✧ <span>Agents</span></button>
+        <button data-screen="automation" aria-label="Automation">↻ <span>Automation</span></button>
+        <button data-screen="tasks" aria-label="Tasks">▤ <span>Tasks</span></button>
+        <button data-screen="images" aria-label="Image studio">▧ <span>Images</span></button>
+        <button data-screen="settings" aria-label="Settings">⚙ <span>Settings</span></button>
+        <button data-screen="about" aria-label="About, privacy and legal">ⓘ <span>About &amp; Privacy</span></button>
+      </nav>
+
+      <details class="lg-panel" open>
+        <summary>System</summary>
+        <div id="providers" style="margin-top:10px"></div>
+        <div class="stat"><span>Jobs</span><span id="jobs">0</span></div>
+        <div class="stat"><span>Tasks</span><span id="tasks">0</span></div>
+        <div class="stat"><span>Workers</span><span id="workers">0</span></div>
+      </details>
+
+      <details class="lg-panel" open>
+        <summary>Agent activity</summary>
+        <div class="lg-card" id="agentActivity" aria-live="polite">Idle · ready for tasks</div>
+        <div class="lg-progress" aria-hidden="true"><div class="lg-progress-fill" id="taskProgress"></div></div>
+      </details>
+
+      <details class="lg-panel" open>
+        <summary>Thought trace</summary>
+        <div id="traceRows" style="margin-top:8px"></div>
+      </details>
+
+      <details class="lg-panel" open>
+        <summary>Provider pulse</summary>
+        <div id="pulse" style="margin-top:8px"></div>
+      </details>
+
+      <details class="lg-panel" open>
+        <summary>Memory garden</summary>
+        <div class="memory-form" style="margin-top:10px">
+          <input id="memoryCommand" aria-label="Memory command" placeholder="on / list / add general text" maxlength="240">
+          <button id="memorySend" class="ghost">Run memory command</button>
+        </div>
+        <div id="memoryItems" style="margin-top:10px"></div>
+      </details>
+
+      <details class="lg-panel">
+        <summary>Personality</summary>
+        <label class="note" for="personalityMode">Mode</label>
+        <select id="personalityMode" aria-label="Personality mode">
+          <option value="casual">Casual</option>
+          <option value="professional">Professional</option>
+          <option value="direct">Direct</option>
+          <option value="custom">Custom</option>
+        </select>
+        <input id="personalityTone" aria-label="Tone description" placeholder="Tone description" maxlength="300" style="margin-top:8px">
+        <label class="note" for="personalityProfanity" style="display:block;margin-top:8px">
+          <input id="personalityProfanity" type="checkbox"> Profanity permitted as style
+        </label>
+        <button id="personalitySave" class="ghost" style="margin-top:8px">Save personality</button>
+        <div id="personalityStatus" class="note"></div>
+      </details>
+
+      <details class="lg-panel">
+        <summary>Tools &amp; automation</summary>
+        <div class="note">Run <strong>python dev.py orchestrate</strong> for a planned multi-agent change. Approve proposals explicitly before applying them.</div>
+      </details>
+
+      <div class="note" id="sidebarNote">Loopback only · no tracking cookies · API keys stay on this device.<br>Install: browser menu → Add to Home Screen.<br><span id="sidebarCopy"></span></div>
+      <button id="razorpayPay" class="ghost lg-glass" type="button">Pay with Razorpay (optional)</button>
+      <button id="themeToggle" class="ghost lg-glass" type="button">Switch to light glass</button>
+    </aside>
+
+    <main class="glass chat">
+      <div class="chat-header">
+        <div><h2>Conversation <span class="version" id="version"></span></h2></div>
+        <button id="refresh" class="ghost lg-glass">Refresh status</button>
+      </div>
+      <div class="why">
+        <div class="diff-card"><b>LOCAL FIRST</b><span>Interface runs on your device. No cloud needed to open it.</span></div>
+        <div class="diff-card"><b>MEMORY YOU OWN</b><span>Promote, update or delete anything you teach ASH.</span></div>
+        <div class="diff-card"><b>TRACEABLE</b><span>See what shaped a reply — no black box.</span></div>
+      </div>
+      <div class="orb-wrap lg-glass" aria-live="polite">
+        <div class="orb" id="assistantOrb" data-state="idle" role="img" aria-label="ASH idle"></div>
+        <div class="orb-labels">
+          <span class="orb-label" id="orbStatus">ASH is ready</span>
+          <span class="orb-label" id="networkStatus">Checking connection…</span>
+          <span class="orb-label" id="memoryStatus">Memory status unknown</span>
+        </div>
+      </div>
+      <div class="messages" id="messages" role="log" aria-live="polite">
+        <div class="msg ash"><div class="bubble">Hi — I'm ASH. Ask me anything, or use the memory panel to teach me something.</div></div>
+      </div>
+      <form class="composer lg-glass" id="composer">
+        <button type="button" id="voice" class="voice-button" aria-label="Start voice input">🎙</button>
+        <input id="input" aria-label="Message ASH" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
+        <button type="submit" id="send">Send</button>
+      </form>
+    </main>
+
+    <main class="glass workspace" id="workspace" hidden aria-live="polite">
+      <h2 id="workspaceTitle">Workspace</h2>
+      <p id="workspaceHelp"></p>
+      <div class="data-list" id="workspaceData"></div>
+    </main>
+  </div>
+
+  <nav class="tabbar lg-glass" aria-label="ASH mobile navigation">
+    <button data-screen="chat" aria-label="Home and chat" aria-current="page">⌂<small>Chat</small></button>
+    <button data-screen="memory" aria-label="Memory">◉<small>Memory</small></button>
+    <button data-screen="agents" aria-label="Agents">✧<small>Agents</small></button>
+    <button data-screen="tasks" aria-label="Tasks">▤<small>Tasks</small></button>
+    <button data-screen="images" aria-label="Image studio">▧<small>Images</small></button>
+    <button data-screen="about" aria-label="About and privacy">ⓘ<small>About</small></button>
+  </nav>
+
+<script src="/js/api.js" defer></script>
+<script src="/js/chat.js" defer></script>
+<script src="/js/app.js" defer></script>
+</body>
+</html>

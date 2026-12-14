@@ -1,28 +1,4 @@
-  const $ = (id) => document.getElementById(id);
 
-  // Progressive enhancement: advanced glass only where the WebView/browser
-  // supports backdrop filters. The static fallback remains fully usable.
-  const supportsGlass = Boolean(
-    window.CSS && CSS.supports &&
-    (CSS.supports('backdrop-filter', 'blur(1px)') ||
-     CSS.supports('-webkit-backdrop-filter', 'blur(1px)'))
-  );
-  document.body.classList.add(supportsGlass ? 'lg-enhanced' : 'lg-static');
-
-  async function api(path, options) {
-    const token = document.querySelector('meta[name="ash-token"]')?.content;
-    if (token && options && options.headers) {
-      options.headers['X-ASH-Token'] = token;
-    } else if (token) {
-      options = { ...(options || {}), headers: { 'X-ASH-Token': token } };
-    }
-    const response = await fetch(path, options);
-    let data;
-    try { data = await response.json(); }
-    catch { throw new Error('The local service returned an unreadable response.'); }
-    if (!response.ok) throw new Error(data.error || data.reply || `Request failed (${response.status}).`);
-    return data;
-  }
 
   function setOrb(state, label) {
     const orb = $('assistantOrb');
@@ -38,6 +14,35 @@
     const settingsToggle = $('settingsThemeToggle');
     if (settingsToggle) settingsToggle.textContent = light ? 'Switch to dark glass' : 'Switch to light glass';
     try { localStorage.setItem('ash-theme', light ? 'light' : 'dark'); } catch { /* Theme still changes for this session. */ }
+  }
+
+  const ASH_TOKEN = document.querySelector('meta[name="ash-token"]')?.content || '';
+  const IS_LOOPBACK_HOST = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
+  // Static preview mode: no injected backend token (e.g. Cloudflare Pages static hosting).
+  // This prevents misleading "live/private/local" behavior when no ASH backend exists.
+  const STATIC_PREVIEW = !ASH_TOKEN || ASH_TOKEN === '__ASH_TOKEN__' || !IS_LOOPBACK_HOST;
+
+  function previewNotice() {
+    return 'Static UI preview: the local ASH backend is unavailable on this host. Run ASH locally for live features.';
+  }
+
+  function showStaticPreview() {
+    if (!STATIC_PREVIEW) return;
+    const banner = $('previewBanner');
+    if (banner) banner.hidden = false;
+    document.body.classList.add('static-preview');
+    const net = $('networkStatus');
+    if (net) net.textContent = 'Static preview · no local backend';
+    const st = $('orbStatus');
+    if (st) st.textContent = 'Preview mode (no backend)';
+    const sidebarNote = $('sidebarNote');
+    if (sidebarNote) sidebarNote.textContent = 'Static UI preview only. No local backend, no private session, and no data is processed here. Run ASH locally on your own device for real use.';
+    // Disable actions that would imply a working/private local backend.
+    ['send', 'voice', 'refresh', 'memorySend', 'personalitySave', 'razorpayPay'].forEach((id) => {
+      const el = $(id); if (el) el.disabled = true;
+    });
+    const input = $('input'); if (input) { input.disabled = true; input.placeholder = 'Local backend unavailable in static preview'; }
+    const mem = $('memoryCommand'); if (mem) { mem.disabled = true; mem.placeholder = 'Unavailable in static preview'; }
   }
 
   function card(title, detail) {
@@ -95,15 +100,18 @@
       else button.removeAttribute('aria-current');
     });
     chat.hidden = name !== 'chat'; workspace.hidden = name === 'chat';
+    document.body.dataset.screen = name;
     if (name === 'chat') return;
-    const titles = { memory: 'Memory Centre', agents: 'Agent Workspace', automation: 'Automation Centre', tasks: 'Tasks', settings: 'Settings' };
+    const titles = { memory: 'Memory Centre', agents: 'Agent Workspace', automation: 'Automation Centre', tasks: 'Tasks', images: 'Image Studio', settings: 'Settings', about: 'About, Privacy & Legal' };
     $('workspaceTitle').textContent = titles[name] || 'ASH';
     const help = {
       memory: 'Persistent memory is separate from temporary conversation history. Search, edit, promote, and delete saved items here.',
       agents: 'Worker lifecycle from the local backend. No simulated agents or progress are shown.',
       automation: 'Live job history and proposal decisions. Starting a run remains an explicit developer CLI action.',
       tasks: 'Create persistent pending tasks and review their live status. Starting development runs remains an explicit CLI action.',
+      images: 'Generated files and image history are stored in unencrypted local storage. A selected external provider may receive the prompt.',
       settings: 'Local privacy and interface preferences.',
+      about: 'Truthful product, privacy, and data-handling information for this local beta build. Legal/compliance review is still required for deployed services.',
     };
     $('workspaceHelp').textContent = help[name] || 'Live data from this ASH instance.';
     const box = $('workspaceData'); box.replaceChildren();
@@ -124,7 +132,28 @@
       const theme = document.createElement('button'); theme.id = 'settingsThemeToggle';
       theme.textContent = document.body.classList.contains('light') ? 'Switch to dark glass' : 'Switch to light glass';
       theme.addEventListener('click', () => applyTheme(!document.body.classList.contains('light'))); box.appendChild(theme);
-      box.appendChild(card('Privacy', 'Memory is stored locally on this device. Provider API keys remain on the backend. Conversation shown here is temporary browser-session context.'));
+      const exportBtn = document.createElement('button'); exportBtn.textContent = 'Export my memory (JSON)';
+      exportBtn.addEventListener('click', async () => {
+        if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
+        try {
+          const token = document.querySelector('meta[name="ash-token"]')?.content || '';
+          const res = await fetch('/api/memory/export', { headers: { 'X-ASH-Token': token } });
+          if (!res.ok) throw new Error('Export unavailable (' + res.status + ')');
+          const blob = await res.blob(); const url = URL.createObjectURL(blob);
+          const a = document.createElement('a'); a.href = url; a.download = 'ash-memory-export.json';
+          document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+          addMessage('ash', 'Memory export downloaded.');
+        } catch (error) { addMessage('ash', 'Export error: ' + error.message); }
+      });
+      box.appendChild(exportBtn);
+      if (STATIC_PREVIEW) {
+        box.appendChild(card('Static preview', previewNotice() + ' Memory export, live status, and backend settings are unavailable here.'));
+        box.appendChild(card('About this preview', 'This page shows the ASH UI shell only. It does not prove a private/local session on this host and does not process your data.'));
+        return;
+      }
+      box.appendChild(card('Privacy', 'Memory stays on this device. Image prompts and metadata are stored in unencrypted local storage; generated files stay local. A selected provider receives the prompt only after explicit consent. Provider keys stay on the backend; chat history is temporary browser-session context. This local interface uses no analytics and no tracking cookies.'));
+      box.appendChild(card('Your data controls', 'Export: use “Export my memory (JSON)”. Delete: remove items in Memory, or run `/memory delete <ID>` / disable memory. Account deletion: ASH has no cloud account in this local build; local data is stored in the ASH memory/ folder on this device and can be removed by the operator. Data-retention/legal requests for a deployed service must be handled by that service operator.'));
+      box.appendChild(card('Terms & disclosures', 'Local-first beta software provided as-is; no warranty. AI responses can be wrong—verify important output. Quotas/rate limits depend on the provider you configure; ASH shows provider status but cannot guarantee third-party availability. Payments are optional and handled by the configured payment provider; ASH does not store card data. No compliance certification is claimed by this UI.'));
       const clear = document.createElement('button'); clear.textContent = 'Clear temporary conversation';
       clear.addEventListener('click', () => {
         if (clear.dataset.confirm === 'true') {
@@ -132,12 +161,94 @@
         } else { clear.dataset.confirm = 'true'; clear.textContent = 'Confirm clear conversation'; }
       });
       box.appendChild(clear);
+      api('/api/about').then((about) => {
+        box.appendChild(card('About ASH', about));
+        const contact = document.createElement('p'); contact.className = 'note';
+        contact.textContent = `© ${new Date().getFullYear()} ${about.name || 'ASH'} · ${about.version || ''} · ${about.contact || ''}`;
+        box.appendChild(contact);
+      }).catch(() => {
+        const contact = document.createElement('p'); contact.className = 'note';
+        contact.textContent = `© ${new Date().getFullYear()} ASH · local beta build`;
+        box.appendChild(contact);
+      });
       refresh();
+    } else if (name === 'about') {
+      if (STATIC_PREVIEW) {
+        box.replaceChildren();
+        box.appendChild(card('Static UI preview', [
+          'This hosted page is a static UI shell only. The local ASH backend is unavailable here.',
+          'No chat, memory, tasks, images, payments, export, or live status are active on this host.',
+          'This preview does not create a private local ASH session and does not process your data.',
+          'For real local-first use, run ASH on your own device.',
+        ]));
+        box.appendChild(card('Product note', 'ASH itself is designed as local-first software. That guarantee applies to a local ASH install you control, not to this static preview host.'));
+        return;
+      }
+      box.appendChild(card('Loading', 'Reading local app information…'));
+      api('/api/about').then((about) => {
+        box.replaceChildren();
+        box.appendChild(card('About ASH', [
+          ['Name', about.name || 'ASH'],
+          ['Version', about.version || ''],
+          ['Release', about.release || ''],
+          ['Developer', about.developer || ''],
+          ['License', about.license || 'See LICENSE'],
+          ['Data location', about.data_storage || 'Local device storage'],
+        ]));
+        const contact = about.contact || '';
+        const contactCard = document.createElement('div'); contactCard.className = 'lg-card';
+        const b = document.createElement('b'); b.textContent = 'Contact'; contactCard.appendChild(b);
+        const p = document.createElement('div');
+        if (/^https?:\/\//i.test(contact) || /^mailto:/i.test(contact)) {
+          const a = document.createElement('a'); a.href = contact; a.textContent = contact; a.rel = 'noopener'; p.appendChild(a);
+        } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) {
+          const a = document.createElement('a'); a.href = 'mailto:' + contact; a.textContent = contact; p.appendChild(a);
+        } else {
+          p.textContent = contact || 'Set by the operator/deployer. No contact is bundled in this build.';
+        }
+        contactCard.appendChild(p); box.appendChild(contactCard);
+        box.appendChild(card('Privacy policy (local beta)', [
+          'ASH is local-first. This interface runs on loopback and stores memory on this device.',
+          'Data collected/stored locally: messages you enter, memory items you save, image history metadata/files you generate, and local settings.',
+          'Data sent to third parties: only when you use a configured external AI/payment provider; the relevant prompt/request is sent to that provider. Local providers keep processing on-device.',
+          'No analytics, no advertising SDKs, and no tracking cookies are built into this local interface.',
+          'Retention: local data remains until you delete it (memory items, conversation clear, local files) or the operator removes local storage.',
+          'Legal review required: deployed/public operators must publish their own final privacy notice and lawful-basis details.',
+        ]));
+        box.appendChild(card('Terms of service (local beta)', [
+          'Beta software provided as-is, without warranty. Verify important outputs.',
+          'You are responsible for how you use ASH and for reviewing AI-generated code/actions before applying them.',
+          'No compliance certification is claimed by this UI.',
+          'For deployed services, the operator must provide final terms, contact, and dispute details.',
+        ]));
+        box.appendChild(card('Cookies & tracking', 'This local interface does not use analytics or advertising cookies. It uses browser storage for session/UI state (for example temporary conversation and theme preference) on this device.'));
+        box.appendChild(card('Your data controls', [
+          'Export memory: Settings → “Export my memory (JSON)”.',
+          'Delete memory: Memory screen → delete an item, or use /memory delete <id> / memory off.',
+          'Clear temporary conversation: Settings → “Clear temporary conversation”.',
+          'Account deletion: no cloud account exists in this local build. For a deployed hosted service, contact the operator for account/data deletion requests.',
+        ]));
+        box.appendChild(card('AI & third-party disclosure', [
+          'AI output may be incorrect or incomplete.',
+          'Configured external providers may process prompts/data you send them; review their terms/privacy before use.',
+          'Payments, when configured, are handled by the selected payment provider; ASH does not collect card numbers.',
+        ]));
+        const note = document.createElement('p'); note.className = 'note';
+        note.textContent = `© ${new Date().getFullYear()} ${about.name || 'ASH'} ${about.version || ''}. Draft disclosures for local beta; operator/legal review required before public deployment.`;
+        box.appendChild(note);
+      }).catch(() => {
+        box.replaceChildren();
+        box.appendChild(card('About ASH', 'Local app information is unavailable right now. Refresh status and try again.'));
+      });
+    } else if (name === 'images') {
+      loadImageWorkspace();
     } else loadWorkspace(name);
   }
 
   async function loadWorkspace(name) {
-    const box = $('workspaceData'); box.appendChild(card('Loading', 'Reading live ASH state…'));
+    const box = $('workspaceData');
+    if (STATIC_PREVIEW) { box.replaceChildren(); box.appendChild(card('Static preview', previewNotice())); return; }
+    box.appendChild(card('Loading', 'Reading live ASH state…'));
     const endpoints = name === 'agents' ? ['/api/workers'] : name === 'tasks' ? ['/api/tasks'] : ['/api/jobs', '/api/proposals'];
     try {
       const responses = await Promise.all(endpoints.map((endpoint) => api(endpoint)));
@@ -200,37 +311,6 @@
         else box.appendChild(card(title, 'No records currently reported.'));
       });
     } catch (error) { box.replaceChildren(card('Unable to load live state', error.message)); }
-  }
-
-  function addMessage(role, text) {
-    const row = document.createElement('div');
-    row.className = 'msg ' + role;
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    bubble.textContent = text;
-    row.appendChild(bubble);
-    $('messages').appendChild(row);
-    $('messages').scrollTop = $('messages').scrollHeight;
-    try {
-      const history = JSON.parse(sessionStorage.getItem('ash-conversation') || '[]');
-      history.push({ role, text, at: Date.now() });
-      sessionStorage.setItem('ash-conversation', JSON.stringify(history.slice(-100)));
-    } catch { /* Current conversation remains usable when browser storage is unavailable. */ }
-  }
-
-  function restoreConversation() {
-    try {
-      const history = JSON.parse(sessionStorage.getItem('ash-conversation') || '[]');
-      if (!Array.isArray(history) || !history.length) return;
-      $('messages').replaceChildren();
-      history.filter((item) => item && ['user', 'ash'].includes(item.role) && typeof item.text === 'string')
-        .slice(-100).forEach((item) => {
-          const row = document.createElement('div'); row.className = 'msg ' + item.role;
-          const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = item.text;
-          row.appendChild(bubble); $('messages').appendChild(row);
-        });
-      $('messages').scrollTop = $('messages').scrollHeight;
-    } catch { /* Start with the welcome state when browser storage is malformed. */ }
   }
 
   function renderTrace(trace) {
@@ -357,6 +437,7 @@
   }
 
   async function runMemory(command) {
+    if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
     try {
       const result = await api('/api/memory', {
         method: 'POST',
@@ -374,6 +455,7 @@
   }
 
   async function refresh() {
+    if (STATIC_PREVIEW) { showStaticPreview(); return; }
     try {
       const status = await api('/api/status');
       $('networkStatus').textContent = 'Local service connected';
@@ -420,6 +502,7 @@
 
   $('composer').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
     const message = $('input').value.trim();
     if (!message) return;
     addMessage('user', message);
@@ -459,6 +542,11 @@
   });
 
   $('refresh').addEventListener('click', refresh);
+  $('brandHome')?.addEventListener('click', () => {
+    document.body.classList.remove('panels-open');
+    $('moreTab')?.setAttribute('aria-expanded', 'false');
+    showScreen('chat');
+  });
   $('moreTab')?.addEventListener('click', () => {
     const open = document.body.classList.toggle('panels-open');
     $('moreTab').setAttribute('aria-expanded', String(open));
@@ -502,29 +590,41 @@
       $('composer').requestSubmit();
     }
   };
-  $('razorpayPay')?.addEventListener('click', async () => {
-    try {
-      const config = await api('/api/payments/config');
-      if (config.provider !== 'razorpay') {
-        addMessage('ash', 'Razorpay is not the active payment provider.');
-        return;
+  const payBtn = $('razorpayPay');
+  if (payBtn) {
+    payBtn.hidden = true;
+    api('/api/payments/config').then((config) => {
+      if (config && config.provider === 'razorpay') {
+        payBtn.hidden = false;
+        payBtn.title = `Optional payment (${config.currency || 'INR'} ${(config.amount_minor || 0) / 100})`;
       }
-      const order = await api('/api/payments/order', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
-      });
-      const url = order.url.startsWith('/')
-        ? location.origin + order.url : order.url;
-      if (window.ASHNative && typeof window.ASHNative.openCheckout === 'function') {
-        if (!window.ASHNative.openCheckout(url)) addMessage('ash', 'Could not open the payment page.');
-      } else if (!window.open(url, '_blank')) {
-        location.href = url;
+    }).catch(() => { /* No payment provider configured; keep hidden. */ });
+    payBtn.addEventListener('click', async () => {
+      if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
+      try {
+        const config = await api('/api/payments/config');
+        if (config.provider !== 'razorpay') {
+          addMessage('ash', 'Payments are not configured on this ASH server.');
+          return;
+        }
+        const order = await api('/api/payments/order', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+        const url = order.url.startsWith('/')
+          ? location.origin + order.url : order.url;
+        if (window.ASHNative && typeof window.ASHNative.openCheckout === 'function') {
+          if (!window.ASHNative.openCheckout(url)) addMessage('ash', 'Could not open the payment page.');
+        } else if (!window.open(url, '_blank')) {
+          location.href = url;
+        }
+      } catch (error) {
+        addMessage('ash', 'Payment error: ' + (error.message || 'unavailable'));
       }
-    } catch (error) {
-      addMessage('ash', 'Payment error: ' + error.message);
-    }
-  });
+    });
+  }
 
   async function loadPersonality() {
+    if (STATIC_PREVIEW) return;
     try {
       const profile = await api('/api/personality');
       $('personalityMode').value = profile.mode;
@@ -534,6 +634,7 @@
   }
 
   $('personalitySave')?.addEventListener('click', async () => {
+    if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
     const body = {
       mode: $('personalityMode').value,
       tone: $('personalityTone').value,
@@ -549,38 +650,232 @@
     } catch (error) { $('personalityStatus').textContent = error.message; }
   });
 
-  $('imageGenerate')?.addEventListener('click', async () => {
-    const status = $('imageStatus');
-    status.textContent = 'Generating (paid API)…';
-    try {
-      const result = await api('/api/images/generate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: $('imagePrompt').value,
-          size: $('imageSize').value,
-          provider: $('imageProvider').value,
-          confirm: true
-        })
+  let imageProviderCapabilities = [];
+  let imageProvidersRequest;
+
+  function imageProviderReady(item) {
+    return item && item.key_configured !== false && item.account_configured !== false;
+  }
+
+  function loadImageProviders() {
+    if (!imageProvidersRequest) {
+      imageProvidersRequest = api('/api/capabilities').then((caps) => {
+        imageProviderCapabilities = Array.isArray(caps.image_generation) ? caps.image_generation : [];
+        return imageProviderCapabilities;
+      }).catch(() => {
+        imageProviderCapabilities = [];
+        imageProvidersRequest = null;
+        return imageProviderCapabilities;
       });
-      const image = $('imageResult');
-      image.src = result.path;
-      image.hidden = false;
-      status.textContent = `Saved ${result.path} (${result.bytes} bytes).`;
-    } catch (error) { status.textContent = error.message; }
-  });
+    }
+    return imageProvidersRequest;
+  }
+
+  function updateImageProviderDetails(providerSelect, sizeSelect, info, consent, submit) {
+    const provider = imageProviderCapabilities.find((item) => item.id === providerSelect.value);
+    const previousSize = sizeSelect.value;
+    sizeSelect.replaceChildren();
+    if (provider && Array.isArray(provider.sizes)) {
+      provider.sizes.forEach((value) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value.replace('x', ' × ');
+        sizeSelect.appendChild(option);
+      });
+      sizeSelect.value = provider.sizes.includes(previousSize) ? previousSize : provider.sizes[0];
+    }
+    if (provider) {
+      info.textContent = provider.limitations || 'Provider-specific limits apply.';
+      if (!imageProviderReady(provider)) info.textContent += ' Provider setup is incomplete.';
+    } else info.textContent = 'No image provider is available from this ASH server.';
+    submit.disabled = !imageProviderReady(provider) || !consent.checked;
+    return provider;
+  }
+
+  async function loadImageWorkspace() {
+    if (STATIC_PREVIEW) {
+      const box = $('workspaceData'); if (box) { box.replaceChildren(); box.appendChild(card('Static preview', previewNotice())); }
+      return;
+    }
+    const box = $('workspaceData');
+    box.replaceChildren(card('Loading image studio', 'Reading local provider settings…'));
+    await loadImageProviders();
+    if (document.body.dataset.screen !== 'images') return;
+    box.replaceChildren();
+
+    const form = document.createElement('form');
+    form.className = 'image-form data-card';
+    const promptLabel = document.createElement('label');
+    promptLabel.htmlFor = 'imagePrompt';
+    promptLabel.textContent = 'Describe the image';
+    const prompt = document.createElement('textarea');
+    prompt.id = 'imagePrompt'; prompt.setAttribute('aria-label', 'Image prompt');
+    prompt.maxLength = 2000; prompt.required = true;
+    prompt.placeholder = 'Describe what you want to create';
+    const providerLabel = document.createElement('label');
+    providerLabel.htmlFor = 'imageProvider'; providerLabel.textContent = 'Image provider';
+    const providerSelect = document.createElement('select'); providerSelect.id = 'imageProvider';
+    imageProviderCapabilities.forEach((item) => {
+      const ready = imageProviderReady(item);
+      const option = document.createElement('option');
+      option.value = item.id; option.disabled = !ready;
+      option.textContent = `${item.name} · ${item.cost}${ready ? '' : ' · setup required'}`;
+      providerSelect.appendChild(option);
+    });
+    const firstReady = [...providerSelect.options].find((option) => !option.disabled);
+    if (firstReady) providerSelect.value = firstReady.value;
+    const sizeLabel = document.createElement('label');
+    sizeLabel.htmlFor = 'imageSize'; sizeLabel.textContent = 'Image size';
+    const sizeSelect = document.createElement('select'); sizeSelect.id = 'imageSize';
+    const info = document.createElement('p'); info.className = 'note';
+    info.setAttribute('role', 'status'); info.setAttribute('aria-live', 'polite');
+    const consentLabel = document.createElement('label'); consentLabel.className = 'image-consent';
+    const consent = document.createElement('input'); consent.type = 'checkbox'; consent.id = 'imageConfirm';
+    const consentText = document.createElement('span');
+    consentText.textContent = 'I approve sending this prompt to the selected provider and accept its displayed cost or quota use.';
+    consentLabel.append(consent, consentText);
+    const submit = document.createElement('button');
+    submit.type = 'submit'; submit.className = 'image-submit'; submit.textContent = 'Generate image';
+    submit.disabled = true;
+    const status = document.createElement('div'); status.className = 'note';
+    status.id = 'imageStatus'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    status.textContent = 'Choose a provider, review its limits, then confirm before generating.';
+    const preview = document.createElement('img');
+    preview.id = 'imageResult'; preview.className = 'image-preview';
+    preview.alt = 'Latest generated image'; preview.hidden = true;
+    form.append(promptLabel, prompt, providerLabel, providerSelect, sizeLabel,
+      sizeSelect, info, consentLabel, submit, status, preview);
+    box.appendChild(form);
+
+    const historyHeading = document.createElement('h3');
+    historyHeading.textContent = 'Recent image history';
+    historyHeading.style.margin = '24px 0 10px';
+    const gallery = document.createElement('div'); gallery.className = 'image-gallery';
+    box.append(historyHeading, gallery);
+
+    const updateDetails = () => updateImageProviderDetails(
+      providerSelect, sizeSelect, info, consent, submit,
+    );
+    providerSelect.addEventListener('change', updateDetails);
+    consent.addEventListener('change', updateDetails);
+    updateDetails();
+    loadImageHistory(gallery, status, { prompt, providerSelect, sizeSelect, updateDetails });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const selectedProvider = imageProviderCapabilities.find((item) => item.id === providerSelect.value);
+      if (!prompt.value.trim() || !imageProviderReady(selectedProvider) || !consent.checked) return;
+      submit.disabled = true;
+      status.textContent = `Sending prompt to ${selectedProvider.name} · ${selectedProvider.cost}…`;
+      try {
+        const result = await api('/api/images/generate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: prompt.value.trim(), size: sizeSelect.value,
+            provider: providerSelect.value, confirm: true,
+          }),
+        });
+        const filename = String(result.path || '').split(/[\\/]/).pop();
+        preview.src = '/generated/' + encodeURIComponent(filename);
+        preview.hidden = false;
+        status.textContent = result.history_saved
+          ? `Image saved locally (${result.bytes} bytes) and added to private history.`
+          : `Image saved locally (${result.bytes} bytes), but history could not be updated.`;
+        consent.checked = false;
+        updateDetails();
+        await loadImageHistory(gallery, status, { prompt, providerSelect, sizeSelect, updateDetails });
+      } catch (error) {
+        status.textContent = error.message;
+        updateDetails();
+      }
+    });
+  }
+
+  async function loadImageHistory(gallery, status, controls) {
+    gallery.replaceChildren(card('Loading history', 'Reading this device’s image database…'));
+    try {
+      const data = await api('/api/images/history?limit=48');
+      const images = Array.isArray(data.images) ? data.images : [];
+      gallery.replaceChildren();
+      if (!images.length) {
+        gallery.appendChild(card('No images yet', 'Generated images and prompts will appear here after your first successful run.'));
+        return;
+      }
+      images.forEach((item) => {
+        const tile = document.createElement('article'); tile.className = 'image-tile';
+        const thumbnail = document.createElement('img');
+        thumbnail.src = item.url; thumbnail.alt = `Generated image: ${String(item.prompt || '').slice(0, 100)}`;
+        thumbnail.loading = 'lazy'; tile.appendChild(thumbnail);
+        const heading = document.createElement('h3');
+        heading.textContent = `${item.provider} · ${item.size}`; tile.appendChild(heading);
+        const promptText = document.createElement('p'); promptText.textContent = item.prompt || '';
+        tile.appendChild(promptText);
+        const when = document.createElement('p'); when.className = 'note';
+        const parsedDate = new Date(item.created_at);
+        when.textContent = Number.isNaN(parsedDate.getTime()) ? item.created_at : parsedDate.toLocaleString();
+        tile.appendChild(when);
+        const actions = document.createElement('div'); actions.className = 'image-actions';
+        const reuse = document.createElement('button'); reuse.type = 'button'; reuse.textContent = 'Reuse prompt';
+        reuse.addEventListener('click', () => {
+          controls.prompt.value = item.prompt || '';
+          const option = [...controls.providerSelect.options].find((candidate) => candidate.value === item.provider);
+          if (option && !option.disabled) {
+            controls.providerSelect.value = item.provider;
+            controls.updateDetails();
+            if ([...controls.sizeSelect.options].some((candidate) => candidate.value === item.size)) {
+              controls.sizeSelect.value = item.size;
+            }
+          }
+          controls.prompt.focus(); status.textContent = 'Prompt loaded. Review it and confirm before sending.';
+        });
+        const download = document.createElement('a'); download.href = item.url;
+        download.download = item.filename; download.textContent = 'Open image';
+        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
+        remove.addEventListener('click', () => {
+          const confirmDelete = document.createElement('button');
+          confirmDelete.type = 'button'; confirmDelete.textContent = 'Confirm delete image';
+          const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel';
+          cancel.addEventListener('click', () => { actions.replaceChildren(reuse, download, remove); });
+          confirmDelete.addEventListener('click', async () => {
+            confirmDelete.disabled = true;
+            try {
+              await api('/api/images/history/delete', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image_id: item.id, confirm: true }),
+              });
+              status.textContent = 'Image and history record deleted.';
+              await loadImageHistory(gallery, status, controls);
+            } catch (error) { status.textContent = error.message; confirmDelete.disabled = false; }
+          });
+          actions.replaceChildren(confirmDelete, cancel);
+        });
+        actions.append(reuse, download, remove); tile.appendChild(actions);
+        gallery.appendChild(tile);
+      });
+    } catch (error) {
+      gallery.replaceChildren(card('History unavailable', error.message));
+    }
+  }
 
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });
   try { if (localStorage.getItem('ash-theme') === 'light') applyTheme(true); } catch { /* Keep the default dark theme. */ }
 
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && IS_LOOPBACK_HOST && !STATIC_PREVIEW) {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       $('networkStatus').textContent = 'Offline install cache unavailable';
     });
   }
 
+  const copy = $('sidebarCopy'); if (copy) copy.textContent = `© ${new Date().getFullYear()} ASH · Beta`;
   restoreConversation();
-  refresh();
-  loadPersonality();
-  window.setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+  showStaticPreview();
+  if (!STATIC_PREVIEW) {
+    refresh();
+    loadPersonality();
+    loadImageProviders();
+    window.setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+  } else {
+    addMessage('ash', previewNotice());
+  }
