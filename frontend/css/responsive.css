@@ -80,6 +80,8 @@
     }
     body.panels-open .sidebar .nav button span { display: inline; }
     body.panels-open .tabbar { display: none; }
+    .mobile-only-close { display: none; }
+    body.panels-open .mobile-only-close { display: inline-flex; align-self: flex-end; margin-bottom: 8px; min-height: 40px; padding: 8px 14px; }
     .workspace { padding: 14px; }
     .workspace h2 { font-size: 20px; }
     .data-card, .sog-component, .sog-card { min-width: 0; }

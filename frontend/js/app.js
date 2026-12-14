@@ -741,6 +741,7 @@
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closePanels();
   });
+  $('closePanels')?.addEventListener('click', closePanels);
   $('voice').addEventListener('click', () => {
     const nativeBridge = window.ASHNative;
     if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {
