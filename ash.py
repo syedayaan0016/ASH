@@ -26,6 +26,11 @@ def main(argv=None):
     ui = sub.add_parser("ui", help="Start the local Liquid Glass web interface")
     ui.add_argument("--host", default="127.0.0.1", help="Bind address (loopback by default)")
     ui.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
+    ui.add_argument("--daemon", action="store_true", help="Start detached and return")
+    ui.add_argument("--stop", action="store_true", help="Stop the detached ASH server")
+    ui.add_argument("--status", action="store_true", help="Check the detached ASH server")
+    ui.add_argument("--daemon-child", action="store_true", help=argparse.SUPPRESS)
+    ui.add_argument("--instance-id", default=None, help=argparse.SUPPRESS)
 
     memory = sub.add_parser("memory", help="Run a memory command")
     memory.add_argument(
@@ -66,10 +71,49 @@ def main(argv=None):
         return 0
 
     if args.command == "ui":
+        from ash_ui.daemon import (
+            DaemonError,
+            daemon_status,
+            serve_daemon_child,
+            start_daemon,
+            stop_daemon,
+        )
+        modes = (args.daemon, args.stop, args.status, args.daemon_child)
+        if sum(bool(mode) for mode in modes) > 1:
+            parser.error("choose only one daemon lifecycle mode")
+        if args.daemon_child:
+            if not args.instance_id:
+                parser.error("daemon child requires an instance id")
+            try:
+                serve_daemon_child(args.host, args.port, args.instance_id,
+                                   ROOT / "ash.py")
+            except DaemonError as error:
+                print(f"ASH daemon startup failed: {error}", file=sys.stderr)
+                return 2
+            return 0
+        if args.instance_id:
+            parser.error("--instance-id is reserved for the daemon child")
+        if args.daemon or args.stop or args.status:
+            if args.port == 0:
+                parser.error("daemon lifecycle modes require a fixed non-zero port")
+            try:
+                if args.daemon:
+                    result = start_daemon(args.host, args.port, ROOT / "ash.py")
+                elif args.stop:
+                    result = stop_daemon(args.host, args.port)
+                else:
+                    result = daemon_status(args.host, args.port)
+            except DaemonError as error:
+                result = {"status": "unknown", "error": str(error)}
+            print(json.dumps(result, sort_keys=True))
+            return 0 if result.get("status") in {
+                "running", "stopping", "starting", "child-starting", "stopped"
+            } else 2
+
         from ash_ui.server import create_server
         server = create_server(args.host, args.port)
-        print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}")
-        print("Press Ctrl+C to stop. Bound to loopback only.")
+        print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}", flush=True)
+        print("Press Ctrl+C to stop. Bound to loopback only.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

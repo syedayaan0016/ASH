@@ -10,7 +10,7 @@ logical; there is no microservices deployment.
 | Interface | `core/assistant.py`, `core/voice.py`, `ash.py`, `ash_ui/`, `dev.py` | CLI chat, Termux voice, local Liquid Glass web UI, developer commands |
 | Core intelligence | `core/context.py`, `core/conversation.py`, `core/relevance.py`, `core/compaction.py` | Dynamic context, follow-up detection, history ranking, token-budget compaction |
 | Memory | `core/memory.py` | Opt-in profile, admission policy, provenance, promotion |
-| Providers | `providers/llm.py`, `automation/llm_providers.py` | 8 adapters, routing, fallback, cooldown, typed failures |
+| Providers | `providers/llm.py`, `providers/registry.py`, `providers/quota.py`, `automation/llm_providers.py` | 11 adapters, metadata registry, capability/quota-aware routing, local fallback, cooldowns, quota accounting, typed failures |
 | Planning | `automation/ai_planner.py`, `automation/agents.py`, `automation/orchestrator.py` | Structured plans, agent roles, bounded parallel drafting and review |
 | Execution | `automation/task_manager.py`, `automation/background_dev.py` | Task state, worker lifecycle, recovery, shutdown |
 | Safety | `automation/safety.py`, `automation/approval.py`, `automation/code_generator.py` | Path checks, approval state, proposal sandbox and apply |
@@ -32,6 +32,7 @@ logical; there is no microservices deployment.
 - `automation/state/dev_jobs.json` — development jobs
 - `automation/state/approvals.json` — proposal decisions
 - `automation/state/llm_cooldowns.json` — provider cooldown expiry
+- `automation/state/provider_quota.json` — per-provider usage and quota (override with `ASH_QUOTA_FILE`)
 - `memory/profile.json` — user-controlled memory (gitignored)
 - `memory/chat.json` — conversation history (gitignored)
 
@@ -40,7 +41,7 @@ mutate the real files.
 
 ## Extension points
 
-- Add a provider in `providers/llm.py` by implementing `is_available()` and `chat()`.
+- Add a provider in `providers/llm.py` by implementing `is_available()` and `chat()`, then add its metadata to `providers/registry.py` and its adapter to `_default_providers()`.
 - Add a display/CLI command in `dev.py` with a subparser and a small handler.
 - Add recovery rules in `automation/background_dev.py` only with ownership proof.
 - Add memory policy gates in `core/memory.py`; keep injection fail-closed.

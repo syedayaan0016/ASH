@@ -1,9 +1,11 @@
 # Local ASH API
 
 The standard-library HTTP server binds to `127.0.0.1` by default. It accepts
-loopback Host headers and same-origin JSON writes. There is no user
-authentication; other local applications on the device can call this API.
-Keep the server loopback-only.
+loopback Host headers and same-origin JSON writes. There is no account/login
+authentication; selected write and private image-history routes also require a
+per-server session token embedded in the UI. Other local applications may still
+reach loopback and should be treated as trusted software. Keep the server
+loopback-only.
 
 ## Endpoints
 
@@ -24,7 +26,9 @@ Keep the server loopback-only.
 | `GET` | `/api/personality` | Active personality profile (mode, tone, profanity setting) |
 | `POST` | `/api/personality` | Update the personality profile |
 | `GET` | `/api/capabilities` | Honest provider capabilities, including image-generation support |
-| `POST` | `/api/images/generate` | Generate an image with a real adapter; JSON body: `{"prompt":"...","size":"1024x1024"}` |
+| `POST` | `/api/images/generate` | Generate with a selected adapter; JSON body: `{"prompt":"...","size":"1024x1024","provider":"pollinations","confirm":true}` |
+| `GET` | `/api/images/history?limit=50` | List recent local image metadata and prompts (session token required) |
+| `POST` | `/api/images/history/delete` | Delete one image and its history row; body: `{"image_id":1,"confirm":true}` |
 | `GET` | `/generated/<name>` | Serve a locally generated image |
 
 `/api/status` never fails on corrupt runtime state: it returns zeroed counts
@@ -35,6 +39,16 @@ Requests are capped at 16 KB. POST requests require `Content-Type:
 application/json`; invalid bodies and cross-origin requests receive an error
 status. Chat/provider failures are returned as a sanitized assistant message.
 The interface polls status and state but never caches `/api/*` responses.
+
+Image-generation and image-history requests require the per-server session
+token; writes also require same-origin JSON. Generated files stay in
+`generated/`. Their prompts and safe metadata are stored in the local SQLite
+database at `automation/state/images.db` (override with `ASH_IMAGE_DB`). The
+database file is restricted to owner read/write permissions but is not
+encrypted. Removing an image requires a second explicit confirmation in the UI
+and deletes only
+its generated file and
+matching history row.
 
 ## Example
 

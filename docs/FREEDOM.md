@@ -73,7 +73,11 @@ OPENAI_API_KEY=sk-...
 # optional: OPENAI_IMAGE_MODEL=gpt-image-1
 ```
 
-Then use the **Image studio** panel or:
+Then open the **Images** screen. Review the selected provider's cost and
+limitations, check the explicit consent box, then generate. Each image and its
+prompt are recorded in the local SQLite history at
+`automation/state/images.db`; the Images screen can reuse a prompt or delete
+one image and its local history record. For direct local API use:
 
 ```sh
 curl -X POST http://127.0.0.1:8765/api/images/generate \
@@ -87,7 +91,7 @@ All provider content rules remain in force; ASH does not bypass them.
 
 ## Verification
 
-`python -m pytest -q` → 351 tests (all image tests mocked; no paid calls).
+`python -m pytest -q` → 532 tests (all image tests mocked; no provider calls).
 `bash scripts/launch_check.sh` → PASS.
 
 After adding a real `OPENAI_API_KEY`, one small paid test may be run with

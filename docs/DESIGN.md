@@ -101,21 +101,34 @@ opaque surfaces (`.glass`, `--surface`, `--surface-2`) so text stays readable.
 - `app.js` adds `lg-enhanced` or `lg-static` after checking
   `CSS.supports('backdrop-filter', ...)`; the static fallback uses opaque
   controls and no orb animation.
-- Service-worker cache bumped to `ash-beta-shell-v5`.
+- Service-worker cache bumped to `ash-beta-shell-v8`.
 
 ### Verification and rollback
 
-`python -m pytest -q` reports 315 tests; `bash scripts/launch_check.sh` is
-PASS. Rollback: restore the four frontend files from Git and set the service
-worker cache back to `ash-beta-shell-v4`.
+`python -m pytest -q` reports 532 tests; `bash scripts/launch_check.sh` is
+PASS. Rollback: restore the `frontend/` tree (`index.html`, `css/`, `js/`,
+`assets/`, `manifest.json`, `sw.js`) from Git and set the service worker
+cache back to the previous `ash-beta-shell-*` name.
 
 ## 2026-12-13b — Mobile navigation and panel sheet
 
 - Floating six-item tab bar below 860px with `env(safe-area-inset-bottom)`
   padding; the desktop sidebar nav is hidden there.
 - The "More" tab opens the existing sidebar as a full-height panel sheet
-  (`body.panels-open`) instead of duplicating any UI. Every panel (trace,
-  pulse, memory, personality, image studio, payments) stays reachable.
+  (`body.panels-open`) and exposes the complete screen navigation without
+  duplicating controls; settings and automation remain reachable there.
 - `interactive-widget=resizes-content` keeps the composer visible when the
   keyboard opens; screens animate in with a 180 ms transform/opacity and
   respect `prefers-reduced-motion`.
+
+## 2026-12-13c — Image workspace and local history
+
+- Images is a first-class desktop and mobile screen; mobile "More" retains
+  access to the full navigation.
+- The image form shows provider-specific sizes, limitations, and cost/quota
+  labels. It requires a separate explicit consent check before sending a prompt.
+- Recent generated images, local prompts, provider/model, size and timestamps
+  appear in a responsive gallery. Prompt reuse is local; deletion is a
+  two-step action.
+- Image metadata uses the existing local-first Python server and SQLite
+  (`automation/state/images.db`); no new dependency or hosted server is added.

@@ -41,7 +41,7 @@ adev './gradlew assembleDebug'
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Gradle 9.9, AGP 9.5.1, Kotlin 2.4.21, compileSdk 37, minSdk 24. The build is
+Gradle 9.9, AGP 9.5.1, compileSdk 37, minSdk 24. The build is
 configured for a phone-sized heap (`-Xmx1024m`, no parallel execution).
 
 ## Install

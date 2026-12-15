@@ -18,7 +18,7 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 
 - **Conversation:** `python -m core.assistant` — multi-turn CLI with relevance-scored history, follow-up detection, dynamic topic/decision context and typed provider-error messages.
 - **Memory:** user-controlled, off by default. `/memory on|off|add|list|update|delete|promote`. Internal/derived memories are **not injected** into prompts until explicitly promoted.
-- **Providers:** `providers/llm.py` — 8 adapters (OpenAI, Anthropic, Gemini, Perplexity, DeepSeek, Groq, OpenRouter, Ollama), priority routing, fallback, retry/backoff, cooldowns, typed failure classification and a forced-local mode.
+- **Providers:** `providers/llm.py` — 11 adapters (Gemini, Groq, Cloudflare Workers AI, OpenRouter, SambaNova, Ollama, llama.cpp, OpenAI, Anthropic, Perplexity, DeepSeek), capability/quota-aware priority routing, automatic fallback, bounded retries, `Retry-After` cooldowns, typed failure classification, local-only privacy mode and persistent quota accounting. See [`docs/PROVIDER_REGISTRY.md`](docs/PROVIDER_REGISTRY.md).
 - **Voice:** `core/voice.py` — Termux TTS/STT loop with markdown cleaning.
 - **Tasks:** `automation/task_manager.py` — file-locked state, atomic claim, heartbeat, stale-task recovery, desired-vs-actual status reporting.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
@@ -27,7 +27,7 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|payments|demo`.
 - **Payments (optional):** `payments/` — hosted Stripe/Razorpay checkout (no card data ever touches ASH), HMAC-verified webhooks, idempotent privacy-minimal ledger, loopback-only receiver, test keys enforced until `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 352 passing (SAGE found 135 unclosed-DB ResourceWarnings; cleanup pending).
+- **Tests:** `python -m pytest -q` — 491 passing (mocked providers; no live provider calls).
 
 ## Quick start
 
@@ -80,7 +80,7 @@ Details: `docs/ARCHITECTURE.md`.
 
 ## Known limitations
 
-- Offline LLM operation requires a local Ollama-compatible server; no model is bundled.
+- Offline LLM operation requires a local Ollama or llama.cpp server with a model already downloaded; no model is bundled and ASH never downloads one automatically. Without one, ASH reports an explicit offline error instead of a fake reply.
 - CLI voice depends on Termux API commands; the Android shell uses system speech APIs.
 - The Android shell is a WebView around the local web UI, not a fully native UI.
 - Autonomous multi-agent loops beyond the bounded orchestrator are not implemented.

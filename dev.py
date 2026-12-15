@@ -27,6 +27,7 @@ from automation.task_manager import (
     desired_status_report as task_divergences,
     list_tasks,
 )
+from core import __version__
 
 
 def _print_job(job):
@@ -155,6 +156,14 @@ def main():
         "demo", help="Run a scripted offline capability demo"
     )
 
+    ui_parser = subparsers.add_parser(
+        "ui", help="Start the local Liquid Glass web interface"
+    )
+    ui_parser.add_argument(
+        "--host", default="127.0.0.1", help="Bind address (loopback by default)"
+    )
+    ui_parser.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
+
     state_parser = subparsers.add_parser(
         "state", help="Show structured ASH state"
     )
@@ -248,6 +257,19 @@ def main():
 
     if args.command == "demo":
         _run_demo()
+        return
+
+    if args.command == "ui":
+        from ash_ui.server import create_server
+        server = create_server(args.host, args.port)
+        print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}")
+        print("Press Ctrl+C to stop. Bound to loopback only.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
         return
 
     if args.command == "state":

@@ -1,0 +1,5 @@
+# Keep generated automation proposals (runtime artifacts, not source) out of sdists.
+prune automation/proposals
+recursive-include frontend *.html *.json *.js *.css *.png *.svg
+global-exclude *.bak-*
+global-exclude *.pyc

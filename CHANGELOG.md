@@ -2,9 +2,27 @@
 
 ## Unreleased
 
-- Mobile UI: floating six-item tab bar with safe-area insets, a "More"
-  panel sheet that exposes every sidebar panel on the phone, screen
-  transitions, and keyboard-resizing viewport behaviour.
+- Hybrid free AI infrastructure: unified provider registry, adapters for
+  Cloudflare Workers AI, SambaNova and llama.cpp, capability/quota/cooldown
+  aware routing, `Retry-After` handling, local fallback, persistent quota
+  accounting, local-only privacy mode, free-only routing and secret redaction.
+- Security-audit remediation: explicit `--provider` requests now obey
+  local-only, free-only, cooldown, capability and quota policy instead of
+  bypassing it; quota read/write failures are reported as `quota_store_error`
+  instead of silently losing usage; boolean flags accept `on/true/yes/1` and
+  fail closed on unknown values; `Retry-After` is clamped to 1–3600 seconds;
+  local-only and free-only modes gate image generation too.
+- Audit follow-up: corrupt-quota events are now sticky and visible on the
+  first status call via `quota_store_last_error`; quota-store warnings are
+  throttled to one per provider until recovery; stale test counts in
+  `docs/DESIGN.md` and `docs/FREEDOM.md` corrected.
+- Mobile UI: floating six-item tab bar with safe-area insets, an accessible
+  "More" panel sheet with full screen navigation, short transitions and
+  keyboard-resizing viewport behaviour; Images now has a dedicated workspace.
+- Local image workflow: provider-aware size choices and cost disclosures,
+  explicit per-generation consent, a reusable local gallery, and authenticated
+  image-history APIs backed by owner-only SQLite metadata. Confirmed deletion
+  removes only the selected generated image and its history row.
 
 ## 1.0.1 — 2026-12-13
 

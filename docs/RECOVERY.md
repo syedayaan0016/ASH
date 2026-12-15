@@ -10,6 +10,9 @@ restoring.
 - `memory/chat.json`: local conversation history used for context.
 - `automation/state/tasks.json`, `dev_jobs.json`, `approvals.json`, and
   `llm_cooldowns.json`: tasks, job state, proposal decisions, and provider state.
+  Other state files may also exist (e.g. `images.db`, `payments.db`,
+  `provider_quota.json`, `server.state.json`); back up the whole
+  `automation/state/` directory plus `memory/` rather than individual files.
 - Any project `.env` file: contains credentials; keep it private and never put it
   in a report or public archive.
 - Reviewed proposal backups (`*.bak`) and existing recovery archives.

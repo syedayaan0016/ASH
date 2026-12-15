@@ -8,11 +8,17 @@ version = "1.0.1"
 description = "ASH AI personal assistant"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+readme = "README.md"
+authors = [{ name = "Syed Ayaan" }]
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.32,<3",
     "python-dotenv>=1.0,<2",
 ]
+
+[project.urls]
+Homepage = "https://github.com/syedayaan0016/ASH"
+Repository = "https://github.com/syedayaan0016/ASH"
 
 [project.scripts]
 ash = "ash:main"
@@ -22,10 +28,13 @@ py-modules = ["ash", "dev"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*", "automation*", "providers*", "ash_ui*", "payments*"]
+include = ["core*", "automation*", "providers*", "ash_ui*", "payments*", "frontend*"]
+exclude = ["automation.proposals*"]
 
 [tool.setuptools.package-data]
-ash_ui = ["web/*"]
+frontend = ["index.html", "manifest.json", "sw.js", "css/*.css", "js/*.js",
+            "assets/icons/*.png", "assets/logo.svg"]
+automation = ["workforce/definitions.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

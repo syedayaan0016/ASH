@@ -26,7 +26,7 @@ The final line confirms: `Demo complete. No repository state was modified.`
 3. Run `python dev.py state --json` to show machine-readable state.
 4. Run `python ash.py ui` and open `http://127.0.0.1:8765` to show the Liquid Glass interface; use the browser menu → Add to Home Screen to install it as a PWA.
 5. Run `python -m pytest -q` and show the passing count.
-5. Show `docs/ARCHITECTURE.md` and `docs/SECURITY.md` for design and safety.
+6. Show `docs/ARCHITECTURE.md` and `docs/SECURITY.md` for design and safety.
 
 ## Other useful commands
 

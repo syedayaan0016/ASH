@@ -18,6 +18,7 @@ import requests
 
 from providers import capabilities
 from providers.llm import sanitize_error
+from providers.registry import env_flag
 
 OPENAI_IMAGES_API = "https://api.openai.com/v1/images/generations"
 CLOUDFLARE_API = (
@@ -231,19 +232,40 @@ def _generate_gemini(prompt, size, path):
 
 def generate_image(prompt, size="1024x1024", quality="auto", provider=None,
                    path=None):
-    """Generate one image and save it locally. Returns safe metadata."""
+    """Generate an image, save it locally and record private local metadata."""
+    if env_flag("ASH_LOCAL_ONLY"):
+        # Every image adapter is a cloud service; local-only forbids egress.
+        raise ImageError(
+            "Image generation is blocked by local-only mode: "
+            "no local image provider is available."
+        )
     providers = {item["id"] for item in capabilities.image_providers()}
     if not providers:
         raise ImageError("No image provider is configured.")
     provider = (provider or _env("ASH_IMAGE_PROVIDER") or "openai").lower()
     if provider not in providers:
         raise ImageError(f"Unknown image provider: {provider}")
+    if provider == "openai" and env_flag("ASH_FREE_ONLY"):
+        raise ImageError(
+            "Image generation with OpenAI is blocked by free-only mode."
+        )
     prompt = _safe_prompt(prompt)
     size = _validate_size(provider, size)
     if provider == "openai":
-        return _generate_openai(prompt, size, quality, path)
-    if provider == "cloudflare":
-        return _generate_cloudflare(prompt, size, path)
-    if provider == "gemini":
-        return _generate_gemini(prompt, size, path)
-    return _generate_pollinations(prompt, size, path)
+        result = _generate_openai(prompt, size, quality, path)
+    elif provider == "cloudflare":
+        result = _generate_cloudflare(prompt, size, path)
+    elif provider == "gemini":
+        result = _generate_gemini(prompt, size, path)
+    else:
+        result = _generate_pollinations(prompt, size, path)
+    from providers import image_history
+    try:
+        result["history_id"] = image_history.record_image(
+            prompt, result, output_dir=OUTPUT_DIR, project_root=PROJECT_ROOT,
+        )
+        result["history_saved"] = True
+    except (OSError, ValueError, image_history.ImageHistoryError):
+        # The generated file remains usable even if local history is unavailable.
+        result["history_saved"] = False
+    return result

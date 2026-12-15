@@ -3,7 +3,8 @@
 Supports the providers ASH can use for planning, code generation and review:
 
     OpenAI (ChatGPT), Anthropic (Claude), Google (Gemini), Perplexity,
-    DeepSeek, Groq, OpenRouter and a local Ollama instance.
+    DeepSeek, Groq, OpenRouter, SambaNova, Cloudflare Workers AI,
+    and local Ollama / llama.cpp instances. (11 adapters)
 
 Every provider is optional: availability is determined by the presence of its
 API key in the environment (or, for Ollama, by a reachable local server).
@@ -18,16 +19,23 @@ Design goals:
   * Cooldown tracking persisted to ``automation/state/llm_cooldowns.json``.
 """
 
+import datetime
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
+
+from providers import registry as _provider_registry
+from providers.quota import QuotaStoreError
+from providers.registry import clamp_cooldown, env_flag
 
 # Neutral, self-contained project root (do not depend on automation.safety).
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -39,26 +47,104 @@ COOLDOWN_FILE = STATE_DIR / "llm_cooldowns.json"
 
 logger = logging.getLogger("ash.providers.llm")
 
+# Quota-store failures are logged once per provider until the store recovers;
+# a permanently unwritable store must not flood the log on every request.
+_QUOTA_STORE_WARNED = set()
+
 DEFAULT_TIMEOUT = 60
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 2048
 OLLAMA_AVAILABILITY_TTL = 30
 
-# Free/low-cost providers first, paid providers last.
+# Mission priority: Gemini, Groq, Cloudflare Workers AI, OpenRouter,
+# SambaNova (experimental), then local (ollama, llama.cpp). Legacy
+# cloud providers follow for backward compatibility.
 DEFAULT_PRIORITY = [
-    "groq",
     "gemini",
+    "groq",
+    "cloudflare-workers-ai",
     "openrouter",
-    "deepseek",
+    "sambanova",
     "ollama",
-    "perplexity",
+    "llama-cpp",
     "openai",
     "anthropic",
+    "perplexity",
+    "deepseek",
 ]
 
 
 class ProviderError(Exception):
-    """Raised when a provider cannot produce a response."""
+    """Raised when a provider cannot produce a response.
+
+    ``status_code`` and ``retry_after`` are optional structured hints used
+    by the router for cooldown decisions. They never contain secrets.
+    """
+
+    def __init__(self, message, *, status_code=None, retry_after=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+
+
+# Per-thread token usage reported by the last adapter call. A shared provider
+# instance can serve concurrent requests, so usage must not live on the
+# provider object itself.
+_USAGE = threading.local()
+
+
+def _set_usage(provider_id, input_tokens=None, output_tokens=None):
+    if not hasattr(_USAGE, "values"):
+        _USAGE.values = {}
+    _USAGE.values[provider_id] = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+    }
+
+
+def _take_usage(provider_id):
+    values = getattr(_USAGE, "values", {})
+    return values.pop(provider_id, None)
+
+
+def _as_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _usage_from_openai(data):
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return None, None
+    return (_as_int(usage.get("prompt_tokens")),
+            _as_int(usage.get("completion_tokens")))
+
+
+def parse_retry_after(value, now=None):
+    """Parse ``Retry-After`` (seconds or HTTP date) into seconds.
+
+    Returns ``None`` for missing or invalid values so callers can apply a
+    conservative default instead of inventing a delay.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return max(0, int(text))
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    current = now or datetime.datetime.now(datetime.timezone.utc)
+    return max(0, int((when - current).total_seconds()))
 
 
 def normalize_code(content):
@@ -86,12 +172,14 @@ def normalize_code(content):
 import re as _re
 
 _SECRET_REDACTION_PATTERNS = (
-    _re.compile(r"gsk_[A-Za-z0-9]+"),
-    _re.compile(r"sk-[A-Za-z0-9]+"),
+    _re.compile(r"gsk_[A-Za-z0-9_-]+"),
+    _re.compile(r"sk-[A-Za-z0-9_-]+"),
     _re.compile(r"AIza[A-Za-z0-9_-]+"),
     _re.compile(r"Bearer\s+\S+", _re.IGNORECASE),
     _re.compile(r"api[_-]?key\s*[:=]\s*\S+", _re.IGNORECASE),
-    _re.compile(r"(?:[?&]key=)[^&\s]+", _re.IGNORECASE),
+    _re.compile(r"(?:access|auth|api)?[_-]?token\s*[:=]\s*\S+", _re.IGNORECASE),
+    _re.compile(r"(?:x-api-key|authorization)\s*[:=]\s*\S+", _re.IGNORECASE),
+    _re.compile(r"(?:[?&](?:key|token|api_key|access_token)=)[^&\s]+", _re.IGNORECASE),
 )
 
 
@@ -191,43 +279,56 @@ def _load_cooldowns():
 
 
 def _save_cooldowns(cooldowns):
+    tmp = None
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
-        COOLDOWN_FILE.write_text(
-            json.dumps(cooldowns, indent=2), encoding="utf-8"
+        tmp = COOLDOWN_FILE.with_name(
+            f".{COOLDOWN_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp"
         )
+        tmp.write_text(json.dumps(cooldowns, indent=2), encoding="utf-8")
+        os.replace(tmp, COOLDOWN_FILE)
     except OSError:
         pass
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 class _OpenAICompatible:
     """Base adapter for OpenAI-style chat/completions endpoints."""
 
-    def __init__(self, name, env_key, base_url, default_model, extra_headers=None):
+    requires_key = True
+
+    def __init__(self, name, env_key, base_url, default_model, extra_headers=None,
+                 requires_key=True, is_local=False):
         self.name = name
         self.env_key = env_key
         self.base_url = base_url.rstrip("/")
         self.default_model = default_model
         self.extra_headers = extra_headers or {}
+        self.requires_key = requires_key
+        self.is_local = is_local
 
     def api_key(self):
         return os.getenv(self.env_key, "").strip()
 
     def is_available(self):
-        return bool(self.api_key())
+        return bool(self.api_key()) if self.requires_key else True
 
     def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
         key = self.api_key()
-        if not key:
+        if self.requires_key and not key:
             raise ProviderError(f"{self.name}: missing {self.env_key}.")
 
         model = model or self.default_model
         url = f"{self.base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.requires_key:
+            headers["Authorization"] = f"Bearer {key}"
         headers.update(self.extra_headers)
 
         payload = {
@@ -238,9 +339,11 @@ class _OpenAICompatible:
         }
 
         response = _request_with_retry(
-            "POST", url, headers=headers, json=payload, timeout=timeout
+            "POST", url, headers=headers, json=payload, timeout=timeout,
+            provider_id=self.name, local=self.is_local,
         )
         data = response.json()
+        _set_usage(self.name, *_usage_from_openai(data))
         choices = data.get("choices", [])
         if not choices:
             raise ProviderError(f"{self.name}: no choices returned.")
@@ -300,6 +403,129 @@ class OpenRouterProvider(_OpenAICompatible):
         )
 
 
+class SambaNovaProvider(_OpenAICompatible):
+    """SambaNova Cloud (OpenAI-compatible, free tier without a card)."""
+
+    def __init__(self):
+        super().__init__(
+            "sambanova", "SAMBA_NOVA_API_KEY",
+            "https://api.sambanova.ai/v1",
+            os.getenv("SAMBA_NOVA_MODEL", "Meta-Llama-3.3-70B-Instruct"),
+        )
+
+
+class CloudflareWorkersAIProvider(_OpenAICompatible):
+    """Cloudflare Workers AI chat, OpenAI-compatible endpoint.
+
+    Requires both an API token and the account id. The account id is
+    validated before it is interpolated into the URL so a malformed or
+    hostile value cannot redirect the request.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "cloudflare-workers-ai", "CLOUDFLARE_WORKERS_AI_API_KEY",
+            "https://api.cloudflare.com/client/v4/accounts",
+            os.getenv("CLOUDFLARE_WORKERS_AI_MODEL",
+                      "@cf/meta/llama-3.1-8b-instruct"),
+        )
+
+    def api_key(self):
+        return (os.getenv("CLOUDFLARE_WORKERS_AI_API_KEY", "").strip()
+                or os.getenv("CLOUDFLARE_API_TOKEN", "").strip())
+
+    def _account_id(self):
+        account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        if not _provider_registry.validate_cloudflare_account_id(account):
+            return None
+        return account
+
+    def is_available(self):
+        return bool(self.api_key() and self._account_id())
+
+    def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
+             max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
+        account = self._account_id()
+        if account is None:
+            raise ProviderError(
+                "cloudflare-workers-ai: missing or invalid CLOUDFLARE_ACCOUNT_ID."
+            )
+        self.base_url = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{account}/ai/v1"
+        )
+        return super().chat(
+            messages, model=model, temperature=temperature,
+            max_tokens=max_tokens, timeout=timeout,
+        )
+
+
+class LlamaCppProvider(_OpenAICompatible):
+    """llama.cpp's OpenAI-compatible local server.
+
+    The endpoint must be loopback (SSRF protection) and no credential is
+    required. Availability is probed with a short timeout and cached.
+    """
+
+    requires_key = False
+
+    def __init__(self):
+        super().__init__(
+            "llama-cpp", "LLAMACPP_ENDPOINT",
+            "http://localhost:8080/v1",
+            os.getenv("LLAMACPP_MODEL", "local-model"),
+            requires_key=False,
+            is_local=True,
+        )
+        self._availability_cache = None
+
+    def endpoint(self):
+        return os.getenv("LLAMACPP_ENDPOINT", "http://localhost:8080").strip()
+
+    def base_url_for(self):
+        endpoint = self.endpoint().rstrip("/")
+        if endpoint.endswith("/v1"):
+            return endpoint
+        return endpoint + "/v1"
+
+    def api_key(self):
+        return self.endpoint()
+
+    def is_available(self):
+        now = time.monotonic()
+        if self._availability_cache is not None:
+            checked_at, available = self._availability_cache
+            if now - checked_at < OLLAMA_AVAILABILITY_TTL:
+                return available
+
+        endpoint = self.endpoint()
+        try:
+            if not _provider_registry.validate_local_endpoint(endpoint):
+                available = False
+            else:
+                base = self.base_url_for()
+                response = requests.get(
+                    f"{base}/models", timeout=3, allow_redirects=False,
+                    proxies={"http": None, "https": None},
+                )
+                available = response.status_code == 200
+        except requests.RequestException:
+            available = False
+
+        self._availability_cache = (now, available)
+        return available
+
+    def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
+             max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
+        if not _provider_registry.validate_local_endpoint(self.endpoint()):
+            raise ProviderError("llama-cpp: endpoint must be a loopback address.")
+        self.base_url = self.base_url_for()
+        return super().chat(
+            messages, model=model, temperature=temperature,
+            max_tokens=max_tokens, timeout=timeout,
+        )
+
+
 class AnthropicProvider:
     def __init__(self):
         self.name = "anthropic"
@@ -342,9 +568,14 @@ class AnthropicProvider:
             payload["system"] = "\n\n".join(system_parts)
 
         response = _request_with_retry(
-            "POST", url, headers=headers, json=payload, timeout=timeout
+            "POST", url, headers=headers, json=payload, timeout=timeout,
+            provider_id=self.name
         )
         data = response.json()
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            _set_usage(self.name, _as_int(usage.get("input_tokens")),
+                       _as_int(usage.get("output_tokens")))
         content = data.get("content", [])
         text = "".join(
             part.get("text", "") for part in content
@@ -401,9 +632,13 @@ class GeminiProvider:
 
         response = _request_with_retry(
             "POST", url, headers={"Content-Type": "application/json"},
-            json=payload, timeout=timeout
+            json=payload, timeout=timeout, provider_id=self.name
         )
         data = response.json()
+        usage = data.get("usageMetadata") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            _set_usage(self.name, _as_int(usage.get("promptTokenCount")),
+                       _as_int(usage.get("candidatesTokenCount")))
         candidates = data.get("candidates", [])
         if not candidates:
             raise ProviderError("gemini: no candidates returned.")
@@ -432,7 +667,12 @@ class OllamaProvider:
 
         host = self.api_key()
         try:
-            response = requests.get(f"{host}/api/tags", timeout=3)
+            if not _provider_registry.validate_local_endpoint(host):
+                return False
+            response = requests.get(
+                f"{host}/api/tags", timeout=3, allow_redirects=False,
+                proxies={"http": None, "https": None},
+            )
             available = response.status_code == 200
         except requests.RequestException:
             available = False
@@ -443,6 +683,8 @@ class OllamaProvider:
     def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
         host = self.api_key()
+        if not _provider_registry.validate_local_endpoint(host):
+            raise ProviderError("ollama: endpoint must be a loopback address.")
         model = model or os.getenv("OLLAMA_MODEL", "llama3.2")
         url = f"{host}/api/chat"
         payload = {
@@ -456,9 +698,11 @@ class OllamaProvider:
         }
         response = _request_with_retry(
             "POST", url, headers={"Content-Type": "application/json"},
-            json=payload, timeout=timeout
+            json=payload, timeout=timeout, provider_id=self.name, local=True,
         )
         data = response.json()
+        _set_usage(self.name, _as_int(data.get("prompt_eval_count")),
+                   _as_int(data.get("eval_count")))
         message = data.get("message", {})
         text = (message.get("content") or "").strip()
         if not text:
@@ -466,41 +710,88 @@ class OllamaProvider:
         return text
 
 
+def _record_rate_limit(provider_id, retry_delay=None):
+    """Record a 429 on the quota manager and set a cooldown.
+
+    The router treats the provider as failed and moves on to the next
+    eligible provider; the same provider is not retried within the
+    cooldown (avoids retry storms).
+    """
+    if not provider_id:
+        return
+    try:
+        from providers.quota import get_quota_manager
+        manager = get_quota_manager()
+        manager.record_rate_limit(provider_id)
+        delay = retry_delay if retry_delay is not None else 300
+        manager.set_cooldown(provider_id, delay)
+    except Exception:
+        pass
+
+
+def _safe_detail(response):
+    """Extract a bounded, redacted error detail from an HTTP response."""
+    try:
+        detail = response.json()
+    except (ValueError, AttributeError):
+        detail = getattr(response, "text", "") or ""
+    return sanitize_error(Exception(str(detail)))
+
+
 def _request_with_retry(method, url, *, headers=None, json=None, timeout=DEFAULT_TIMEOUT,
-                        max_attempts=3):
+                        max_attempts=3, provider_id=None, local=False):
     last_error = None
     for attempt in range(max_attempts):
+        request_kwargs = {
+            "headers": headers, "json": json, "timeout": timeout,
+            "allow_redirects": False,
+        }
+        if local:
+            # A loopback request must never be routed through an environment
+            # proxy: that would send local prompts to a third party.
+            request_kwargs["proxies"] = {"http": None, "https": None}
         try:
-            response = requests.request(
-                method, url, headers=headers, json=json, timeout=timeout
-            )
+            response = requests.request(method, url, **request_kwargs)
         except requests.RequestException as error:
-            last_error = ProviderError(f"network error: {error}")
+            last_error = ProviderError(
+                f"network error: {sanitize_error(error)}"
+            )
             if attempt < max_attempts - 1:
                 time.sleep(2 ** attempt)
             continue
 
-        if response.status_code == 429:
-            retry_after = response.headers.get("Retry-After")
-            delay = int(retry_after) if retry_after and retry_after.isdigit() else 2 ** attempt
-            last_error = ProviderError("rate limited (HTTP 429).")
-            if attempt < max_attempts - 1:
-                time.sleep(min(delay, 30))
-            continue
+        status = getattr(response, "status_code", 0)
+        response_headers = getattr(response, "headers", {}) or {}
 
-        if 500 <= response.status_code < 600:
-            last_error = ProviderError(f"server error (HTTP {response.status_code}).")
-            if attempt < max_attempts - 1:
-                time.sleep(2 ** attempt)
-            continue
-
-        if not response.ok:
-            try:
-                detail = response.json()
-            except ValueError:
-                detail = response.text[:300]
+        if status == 429:
+            delay = clamp_cooldown(
+                parse_retry_after(response_headers.get("Retry-After")),
+                default=300,
+            )
+            _record_rate_limit(provider_id, retry_delay=delay)
+            # Never retry a rate-limited request in this call: another
+            # provider is tried instead, and this provider is cooled down.
             raise ProviderError(
-                f"HTTP {response.status_code}: {detail}"
+                "rate limited (HTTP 429).", status_code=429,
+                retry_after=delay,
+            )
+
+        if 500 <= status < 600:
+            delay = clamp_cooldown(
+                parse_retry_after(response_headers.get("Retry-After"))
+            )
+            last_error = ProviderError(
+                f"server error (HTTP {status}).", status_code=status,
+                retry_after=delay,
+            )
+            if attempt < max_attempts - 1:
+                time.sleep(min(delay if delay is not None else 2 ** attempt, 30))
+            continue
+
+        if not getattr(response, "ok", 200 <= status < 300):
+            raise ProviderError(
+                f"HTTP {status}: {_safe_detail(response)}",
+                status_code=status,
             )
 
         return response
@@ -508,103 +799,461 @@ def _request_with_retry(method, url, *, headers=None, json=None, timeout=DEFAULT
     raise last_error or ProviderError("request failed after retries.")
 
 
-# (Retry/parsing for OpenAI-compatible providers is inlined in _OpenAICompatible.chat.)
+def _warn_quota_store_once(provider_id, message):
+    """Log a quota-store failure once per provider until it recovers."""
+    if provider_id in _QUOTA_STORE_WARNED:
+        return
+    _QUOTA_STORE_WARNED.add(provider_id)
+    logger.warning(message, provider_id)
 
 
+def _record_success(provider_id, usage=None):
+    """Record a successful request in the persistent quota manager."""
+    if not provider_id:
+        return
+    try:
+        from providers.quota import get_quota_manager
+        input_tokens = output_tokens = None
+        if isinstance(usage, dict):
+            input_tokens = usage.get("input_tokens")
+            output_tokens = usage.get("output_tokens")
+        get_quota_manager().record_request(
+            provider_id, input_tokens=input_tokens, output_tokens=output_tokens
+        )
+        _QUOTA_STORE_WARNED.discard(provider_id)
+    except QuotaStoreError:
+        _warn_quota_store_once(
+            provider_id,
+            "Quota store unavailable; usage for %s was not saved.",
+        )
+    except Exception:
+        pass
+
+
+def _record_error(provider_id):
+    """Record a transient provider failure for quota diagnostics."""
+    if not provider_id:
+        return
+    try:
+        from providers.quota import get_quota_manager
+        get_quota_manager().record_error(provider_id)
+        _QUOTA_STORE_WARNED.discard(provider_id)
+    except QuotaStoreError:
+        _warn_quota_store_once(
+            provider_id,
+            "Quota store unavailable; error for %s was not saved.",
+        )
+    except Exception:
+        pass
+
+
+def _local_only_mode():
+    return bool(env_flag("ASH_LOCAL_ONLY"))
+
+
+def _local_preferred():
+    return bool(env_flag("ASH_PREFER_LOCAL"))
 
 
 class LLMRouter:
-    """Try providers in priority order with cooldown tracking."""
+    """Capability-aware provider router with fallback and quota accounting.
+
+    Providers are filtered by actual availability, cooldown, capability
+    match, quota exhaustion and privacy mode. The configured preference
+    order is the primary policy; measured latency is the tie-break, and
+    local providers are tried last unless local preference is enabled.
+    """
 
     def __init__(self, priority=None, providers=None):
         self.priority = list(priority or _priority_from_env())
         self.cooldowns = _load_cooldowns()
         self._now = time.time
+        self._latency = {}
+        self._health = {}
+        self._lock = threading.RLock()
 
         if providers is None:
             providers = _default_providers()
         self.providers = {p.name: p for p in providers}
 
+    # ---- provider metadata -------------------------------------------
+    @staticmethod
+    def _info(name):
+        try:
+            return _provider_registry.get_provider(name)
+        except Exception:  # noqa: BLE001 - metadata must not break chat
+            return None
+
+    def _privacy(self, name, provider=None):
+        info = self._info(name)
+        if info is not None:
+            return info.privacy
+        value = getattr(provider if provider is not None
+                        else self.providers.get(name), "privacy", "public")
+        return value if isinstance(value, str) else "public"
+
+    def _capabilities(self, name, provider=None):
+        info = self._info(name)
+        if info is not None:
+            return info.capabilities
+        value = getattr(provider if provider is not None
+                        else self.providers.get(name), "capabilities", None)
+        return value if isinstance(value, dict) else {"chat": True}
+
+    def _free_tier(self, name):
+        info = self._info(name)
+        return None if info is None else info.free_tier
+
+    # ---- cooldown / quota --------------------------------------------
+    def _quota_cooldown(self, name):
+        try:
+            from providers.quota import get_quota_manager
+            return get_quota_manager().cooldown_remaining(name)
+        except Exception:  # noqa: BLE001 - accounting must not break chat
+            return 0
+
+    def _quota_exhausted(self, name):
+        try:
+            from providers.quota import get_quota_manager
+            from providers.registry import provider_limits
+            return get_quota_manager().is_exhausted(name, provider_limits())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _cooldown_remaining(self, name):
+        """Seconds until the provider is usable again (legacy or quota)."""
+        with self._lock:
+            until = self.cooldowns.get(name, 0)
+            legacy = int(until - self._now())
+        if legacy > 0:
+            return max(1, legacy)
+        return self._quota_cooldown(name)
+
     def _in_cooldown(self, name):
-        until = self.cooldowns.get(name, 0)
-        return until > self._now()
+        return self._cooldown_remaining(name) > 0
 
     def _cooldown(self, name, seconds):
-        self.cooldowns[name] = self._now() + seconds
-        _save_cooldowns(self.cooldowns)
+        try:
+            seconds = int(seconds)
+        except (TypeError, ValueError):
+            seconds = 300
+        if seconds <= 0:
+            return
+        with self._lock:
+            until = max(self.cooldowns.get(name, 0), self._now() + seconds)
+            self.cooldowns[name] = until
+            _save_cooldowns(self.cooldowns)
 
-    def available(self):
+    def _paid_allowed(self):
+        """Return whether paid providers may be used.
+
+        Free-only is explicit (``ASH_FREE_ONLY=1``) or automatic when at
+        least one free provider is available and ``ASH_FREE_ONLY`` is not
+        ``0``. This prevents accidental paid spend while keeping legacy
+        paid-only installations working.
+        """
+        raw = env_flag("ASH_FREE_ONLY")
+        if raw is True:
+            return False
+        if raw is False:
+            return True
+        free_available = False
+        for pid, provider in self.providers.items():
+            info = self._info(pid)
+            if info is None or info.free_tier is not True:
+                continue
+            try:
+                if provider.is_available():
+                    free_available = True
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        return not free_available
+
+    def _eligible(self, name, provider, required_capabilities=None,
+                  paid_allowed=True):
+        try:
+            if not provider.is_available():
+                return False
+        except Exception:  # noqa: BLE001 - a broken probe is not availability
+            return False
+        if self._in_cooldown(name):
+            return False
+        if _local_only_mode() and self._privacy(name, provider) != "local":
+            return False
+        if not paid_allowed and self._free_tier(name) is not True:
+            return False
+        if required_capabilities:
+            caps = self._capabilities(name, provider)
+            if not all(caps.get(cap) for cap in required_capabilities):
+                return False
+        return not self._quota_exhausted(name)
+
+    def _rank(self, names):
+        priority_index = {name: index for index, name in enumerate(self.priority)}
+        local_first = _local_preferred()
+
+        def key(name):
+            info = self._info(name)
+            local = 1 if info is not None and info.privacy == "local" else 0
+            index = priority_index.get(name, len(priority_index))
+            latency = self._latency.get(name, 0.0)
+            if local_first:
+                return (0 if local else 1, index, latency)
+            return (index, local, latency)
+
+        return sorted(names, key=key)
+
+    def available(self, required_capabilities=None):
+        """Return eligible provider ids in routing order.
+
+        ``required_capabilities`` is an iterable of capability keys such as
+        ``("chat", "system_prompt")``. Unknown providers are treated as
+        chat-only.
+        """
         result = []
+        seen = set()
+        paid_allowed = self._paid_allowed()
         for name in self.priority:
             provider = self.providers.get(name)
-            if provider is None:
+            if provider is None or name in seen:
                 continue
-            if not provider.is_available():
-                continue
-            if self._in_cooldown(name):
-                continue
-            result.append(name)
-        for name, provider in self.providers.items():
-            if name in self.priority:
-                continue
-            if not provider.is_available() or self._in_cooldown(name):
+            if not self._eligible(name, provider, required_capabilities,
+                                  paid_allowed):
                 continue
             result.append(name)
+            seen.add(name)
+
+        extras = [
+            (name, provider) for name, provider in self.providers.items()
+            if name not in seen and name not in self.priority
+        ]
+        # Providers outside the configured order come last; local servers
+        # come after any remaining cloud extras.
+        extras.sort(key=lambda item: (
+            1 if self._privacy(item[0], item[1]) == "local" else 0
+        ))
+        for name, provider in extras:
+            if not self._eligible(name, provider, required_capabilities,
+                                  paid_allowed):
+                continue
+            result.append(name)
+
+        return self._rank(result)
+
+    def _call(self, name, provider_obj, messages, *, model, temperature,
+              max_tokens, timeout):
+        started = time.monotonic()
+        result = provider_obj.chat(
+            messages, model=model, temperature=temperature,
+            max_tokens=max_tokens, timeout=timeout
+        )
+        elapsed = max(0.0, time.monotonic() - started)
+        previous = self._latency.get(name)
+        self._latency[name] = elapsed if previous is None else (
+            0.7 * previous + 0.3 * elapsed
+        )
+        self._health[name] = "healthy"
+        _record_success(name, _take_usage(name))
         return result
+
+    @staticmethod
+    def _check_cancelled(cancel_event):
+        if cancel_event is not None and cancel_event.is_set():
+            raise ProviderError("request cancelled.")
+
+    def _refusal_message(self, name, provider, required_capabilities,
+                         paid_allowed):
+        """Explain why an explicitly requested provider is not eligible."""
+        try:
+            available = provider.is_available()
+        except Exception:  # noqa: BLE001 - a broken probe is not availability
+            available = False
+        if not available:
+            env_key = getattr(provider, "env_key", None)
+            if env_key:
+                try:
+                    has_key = bool(provider.api_key())
+                except Exception:  # noqa: BLE001
+                    has_key = False
+                if not has_key:
+                    return (
+                        f"provider '{name}' is not available: missing {env_key}."
+                    )
+            return f"provider '{name}' is not available."
+        if self._in_cooldown(name):
+            remaining = self._cooldown_remaining(name)
+            return (
+                f"provider '{name}' is blocked by cooldown "
+                f"({remaining}s remaining)."
+            )
+        if _local_only_mode() and self._privacy(name, provider) != "local":
+            return f"provider '{name}' is blocked by local-only mode."
+        if not paid_allowed and self._free_tier(name) is not True:
+            return f"provider '{name}' is blocked by free-only mode."
+        if required_capabilities:
+            capabilities = self._capabilities(name, provider)
+            missing = [cap for cap in required_capabilities
+                       if not capabilities.get(cap)]
+            if missing:
+                return (
+                    f"provider '{name}' is blocked by missing capabilities: "
+                    f"{', '.join(missing)}."
+                )
+        if self._quota_exhausted(name):
+            return f"provider '{name}' is blocked by an exhausted daily quota."
+        return f"provider '{name}' is blocked by routing policy."
+
+    def _note_failure(self, name, error):
+        """Apply the shared failure policy to one provider call."""
+        _take_usage(name)
+        sanitized = sanitize_error(error)
+        failure = classify_failure(error)
+        logger.warning(
+            "Provider %s failed (%s): %s", name, failure.kind, sanitized
+        )
+        self._health[name] = "degraded"
+        if failure.kind == "rate_limit":
+            delay = getattr(error, "retry_after", None)
+            if delay is None:
+                delay = failure.retry_after
+            if delay is None:
+                delay = failure.cooldown_seconds
+            self._cooldown(name, clamp_cooldown(delay, default=300))
+        elif failure.cooldown_seconds:
+            self._cooldown(
+                name, clamp_cooldown(failure.cooldown_seconds, default=60)
+            )
+        if failure.kind == "transient":
+            _record_error(name)
+        return failure, sanitized
 
     def chat(self, messages, *, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT,
-             provider=None):
+             provider=None, required_capabilities=None, cancel_event=None):
+        self._check_cancelled(cancel_event)
+
         if provider is not None:
             provider_obj = self.providers.get(provider)
             if provider_obj is None:
                 raise ProviderError(f"provider '{provider}' is unknown.")
-            if not provider_obj.is_available():
-                env_key = getattr(provider_obj, "env_key", None)
-                if env_key and not getattr(provider_obj, "api_key", lambda: "")():
-                    raise ProviderError(
-                        f"provider '{provider}' is not available: missing {env_key}."
+            paid_allowed = self._paid_allowed()
+            if not self._eligible(
+                provider, provider_obj, required_capabilities, paid_allowed
+            ):
+                # Explicit selection is a request, not a policy override: it
+                # must satisfy the same privacy, spend, cooldown, capability
+                # and quota rules as automatic routing, and fail loudly.
+                raise ProviderError(
+                    self._refusal_message(
+                        provider, provider_obj, required_capabilities,
+                        paid_allowed,
                     )
-                raise ProviderError(f"provider '{provider}' is not available.")
-            return provider_obj.chat(
-                messages, model=model, temperature=temperature,
-                max_tokens=max_tokens, timeout=timeout
+                )
+            try:
+                return self._call(
+                    provider, provider_obj, messages, model=model,
+                    temperature=temperature, max_tokens=max_tokens,
+                    timeout=timeout,
+                )
+            except Exception as error:
+                self._note_failure(provider, error)
+                raise
+
+        candidates = self.available(required_capabilities)
+        if not candidates:
+            if _local_only_mode():
+                raise ProviderError(
+                    "No local AI provider is available in local-only mode. "
+                    "Start Ollama or llama.cpp and try again."
+                )
+            raise ProviderError(
+                "No providers are available. Configure an API key or start "
+                "a local AI server."
             )
 
         errors = []
-        for name in self.available():
-            provider_obj = self.providers[name]
+        for name in candidates:
+            self._check_cancelled(cancel_event)
+            provider_obj = self.providers.get(name)
+            if provider_obj is None:
+                continue
             try:
-                return provider_obj.chat(
-                    messages, model=model, temperature=temperature,
-                    max_tokens=max_tokens, timeout=timeout
+                return self._call(
+                    name, provider_obj, messages, model=model,
+                    temperature=temperature, max_tokens=max_tokens,
+                    timeout=timeout,
                 )
             except Exception as error:  # noqa: BLE001 - fall back on any failure
-                sanitized = sanitize_error(error)
-                failure = classify_failure(error)
+                failure, sanitized = self._note_failure(name, error)
                 errors.append(f"{name}: [{failure.kind}] {sanitized}")
-                logger.warning(
-                    "Provider %s failed (%s): %s", name, failure.kind, sanitized
-                )
-                if failure.cooldown_seconds:
-                    self._cooldown(name, failure.cooldown_seconds)
 
+        if errors:
+            detail = "All providers failed."
+            if not _local_only_mode():
+                detail += " No local AI fallback is available (offline)."
+            raise ProviderError(detail + "\n" + "\n".join(errors))
         raise ProviderError(
-            "All providers failed.\n" + "\n".join(errors)
-            if errors else "No providers are available. Configure an API key."
+            "No providers are available. Configure an API key or start "
+            "a local AI server."
         )
 
+    def _quota_store_error(self):
+        try:
+            from providers.quota import quota_store_error
+            return quota_store_error()
+        except Exception:  # noqa: BLE001 - diagnostics must never break status
+            return None
+
+    def _quota_store_last_error(self):
+        try:
+            from providers.quota import quota_store_last_error
+            return quota_store_last_error()
+        except Exception:  # noqa: BLE001 - diagnostics must never break status
+            return None
+
     def status(self):
-        now = self._now()
         result = {}
         for name, provider in self.providers.items():
+            try:
+                available = provider.is_available()
+            except Exception:  # noqa: BLE001
+                available = False
+            info = self._info(name)
+            quota = {}
+            try:
+                from providers.quota import get_quota_manager
+                entry = get_quota_manager().usage(name)
+                quota = {
+                    "daily_requests": entry.get("daily_requests", 0),
+                    "input_tokens": entry.get("input_tokens", 0),
+                    "output_tokens": entry.get("output_tokens", 0),
+                    "rate_limit_responses": entry.get("rate_limit_responses", 0),
+                    "last_success": entry.get("last_success"),
+                }
+            except Exception:  # noqa: BLE001 - status must never fail
+                pass
             result[name] = {
-                "available": provider.is_available(),
-                "in_cooldown": self.cooldowns.get(name, 0) > now,
-                "cooldown_remaining": max(
-                    0, int(self.cooldowns.get(name, 0) - now)
+                "available": available,
+                "in_cooldown": self._in_cooldown(name),
+                "cooldown_remaining": self._cooldown_remaining(name),
+                "privacy": self._privacy(name, provider),
+                "free_tier": None if info is None else info.free_tier,
+                "health": self._health.get(
+                    name, None if info is None else info.health_status
                 ),
+                "latency_ms": int(self._latency.get(name, 0.0) * 1000),
+                "quota": quota,
+                "quota_store_error": None,
+                "quota_store_last_error": None,
             }
+        # Read the store state after the usage lookups above, which may perform
+        # the read that discovers an unreadable/corrupt store.
+        quota_store_error = self._quota_store_error()
+        quota_store_last_error = self._quota_store_last_error()
+        for entry in result.values():
+            entry["quota_store_error"] = quota_store_error
+            entry["quota_store_last_error"] = quota_store_last_error
         return result
 
 
@@ -624,7 +1273,10 @@ def _default_providers():
         DeepSeekProvider(),
         GroqProvider(),
         OpenRouterProvider(),
+        SambaNovaProvider(),
+        CloudflareWorkersAIProvider(),
         OllamaProvider(),
+        LlamaCppProvider(),
     ]
 
 
@@ -642,8 +1294,8 @@ def chat(messages, **kwargs):
     return get_router().chat(messages, **kwargs)
 
 
-def available_providers():
-    return get_router().available()
+def available_providers(required_capabilities=None):
+    return get_router().available(required_capabilities)
 
 
 def provider_status():
@@ -653,7 +1305,7 @@ def provider_status():
 def classify_error(exc):
     """Classify an exception as configuration, provider or execution error."""
     text = sanitize_error(exc).lower()
-    if any(token in text for token in ("missing", "api key", "not configured", "no providers", "not available")):
+    if any(token in text for token in ("missing", "api key", "not configured", "no providers", "not available", "blocked by")):
         return "configuration"
     # Permanent HTTP 4xx responses are request/configuration faults, not
     # transient provider outages. Reporting them as "provider" hid bad keys,
@@ -677,6 +1329,7 @@ class ProviderFailure:
     retryable: bool
     safe_to_retry: bool
     cooldown_seconds: int
+    retry_after: int | None = None
 
 
 def classify_failure(exc) -> ProviderFailure:
@@ -690,16 +1343,26 @@ def classify_failure(exc) -> ProviderFailure:
     """
     text = sanitize_error(exc).lower()
     if any(token in text for token in (
-        "missing", "api key", "not configured", "no providers", "not available"
+        "missing", "api key", "not configured", "no providers", "not available",
+        "blocked by",
     )) or ("http 4" in text and "429" not in text):
         return ProviderFailure(text, "configuration", False, False, 0)
     if "rate limited" in text or "429" in text:
-        return ProviderFailure(text, "rate_limit", True, True, 300)
+        hint = getattr(exc, "retry_after", None)
+        seconds = clamp_cooldown(hint, default=300)
+        return ProviderFailure(
+            text, "rate_limit", True, True, seconds, retry_after=seconds
+        )
     if any(token in text for token in (
         "network error", "timeout", "timed out", "connection",
         "server error", "http 5",
     )):
-        return ProviderFailure(text, "transient", True, True, 60)
+        hint = getattr(exc, "retry_after", None)
+        seconds = clamp_cooldown(hint, default=60)
+        return ProviderFailure(
+            text, "transient", True, True, seconds,
+            retry_after=seconds,
+        )
     return ProviderFailure(text, "invalid_response", True, False, 0)
 
 

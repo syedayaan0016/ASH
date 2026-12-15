@@ -105,6 +105,15 @@ def test_image_generation_endpoint_mocked(running, monkeypatch):
 
     status, _ = request(running, "GET", "/generated/" + data["path"].rsplit("/", 1)[-1])
     assert status == 200
+    assert data["history_saved"] is True
+    assert isinstance(data["history_id"], int)
+
+    status, body = request(running, "GET", "/api/images/history")
+    assert status == 200
+    history = json.loads(body)["images"]
+    assert len(history) == 1
+    assert history[0]["prompt"] == "a bat"
+    assert history[0]["url"].startswith("/generated/")
 
 
 def test_image_generation_requires_token_and_confirmation(running):
@@ -122,6 +131,49 @@ def test_image_generation_requires_token_and_confirmation(running):
                                     "X-ASH-Token": server.SESSION_TOKEN})
     assert status == 400
     assert b"confirm" in body
+
+
+def test_image_history_requires_token_and_confirmed_delete(running, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    class Response:
+        status_code = 200
+        content = b"{}"
+
+        def json(self):
+            return {"data": [{"b64_json": PNG}]}
+
+    monkeypatch.setattr(images.requests, "post", lambda url, **kwargs: Response())
+    result = images.generate_image("a private bat", size="1024x1024")
+
+    status, body = request(
+        running, "GET", "/api/images/history",
+        headers={"X-ASH-Token": ""},
+    )
+    assert status == 401
+
+    payload = json.dumps({"image_id": result["history_id"]})
+    status, body = request(
+        running, "POST", "/api/images/history/delete", body=payload,
+        headers=origin(running),
+    )
+    assert status == 400
+    assert b"confirmation" in body
+
+    status, body = request(
+        running, "POST", "/api/images/history/delete",
+        body=json.dumps({"image_id": result["history_id"], "confirm": True}),
+        headers=origin(running),
+    )
+    assert status == 200
+    assert json.loads(body)["deleted"] is True
+    status, body = request(running, "GET", "/api/images/history")
+    assert status == 200
+    assert json.loads(body)["images"] == []
+    status, _ = request(
+        running, "GET", "/generated/" + result["path"].rsplit("/", 1)[-1],
+    )
+    assert status == 404
 
 
 def test_image_generation_rate_limit(running, monkeypatch):
@@ -152,7 +204,9 @@ def test_generated_image_path_traversal_rejected(running):
 
 
 def test_freedom_endpoints_reject_cross_origin(running):
-    for path in ("/api/personality", "/api/images/generate"):
+    for path in (
+        "/api/personality", "/api/images/generate", "/api/images/history/delete",
+    ):
         status, _ = request(running, "POST", path, body="{}", headers={
             "Content-Type": "application/json", "Origin": "http://evil.example",
         })

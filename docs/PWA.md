@@ -20,13 +20,13 @@ The installed icon is named **ASH** and launches in standalone mode.
 ## What is cached offline
 
 - HTML shell, CSS and JavaScript
-- `manifest.webmanifest`
+- `manifest.json`
 - 192px and 512px icons
 
 ## What is NOT cached
 
 - `/api/chat`, `/api/status`, `/api/memory` — always live, never stale
-- Provider calls — these still need a configured provider (Groq is currently configured)
+- Provider calls — these still need a configured provider (which one depends on your environment)
 
 ## Why localhost works
 
