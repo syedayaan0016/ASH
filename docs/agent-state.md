@@ -4,7 +4,8 @@ Do NOT rescan the whole repo; read only files relevant to the current task.
 
 ## Current project status
 Branch: `milestone/0.3.4-security-reliability`.
-Tree: clean. Last commit `cf82bf2` (hermetic tests + CI repair + opt-in live provider tests; previous `0eb07d6` token-efficiency caching).
+Tree: clean. CI green on `f6fe667` (run 50295046665: tests 3.10/3.12/3.14, launch gate, docker, Android APK).
+Recent: `4649e10` + `f6fe667` fixed the remaining CI failures (portable backup shebang/self-call, token-aware UI smoke, guarded TMPDIR, py3.10 tomli, setup-android v4, android-37.0 platform, release gate frontend path and tag ancestry).
 Independent production-readiness audit (`SAGE_035_AUDIT`) verdict: local-first release APPROVE WITH CONDITIONS; hosted/public deployment REJECT until hosted mode + operator identity are owner-decided.
 ASH is a local-first, loopback-only Python PWA. Runtime deps: `requests` + `python-dotenv` only.
 No commits/pushes/deploys without explicit approval.
@@ -19,9 +20,8 @@ None. Token & Context Optimization is implemented (context caching, compacted pr
 - Hermetic tests, CI repair (Android SDK, pip-audit, Docker build), opt-in live provider tests (commit `cf82bf2`).
 
 ## Remaining work
-- Push commits (`0eb07d6`, `cf82bf2`) to origin when the owner approves.
-- Confirm GitHub CI is green after the workflow repair (needs a push to run).
 - Optional later: Android instrumentation tests, live-session runtime test, hosted-mode design (owner-gated).
+- Owner gates: hosted mode + operator identity, legal review of privacy/terms, SAGE final review.
 
 ## Important file paths
 Runtime:
