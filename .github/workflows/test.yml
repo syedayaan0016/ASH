@@ -76,7 +76,7 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          yes | sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
       - name: Assemble debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
