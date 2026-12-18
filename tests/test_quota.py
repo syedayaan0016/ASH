@@ -52,3 +52,41 @@ def test_invalid_status_rejected(tmp_path):
     manager = quota.QuotaManager(path=tmp_path / "quota.json")
     with pytest.raises(ValueError):
         manager.record_request("gemini", status="bogus")
+
+
+def test_spend_limit_override_enforced(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_GROQ_DAILY_REQUEST_LIMIT", "3")
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    limits = {"groq": {"requests_per_day": 100}}
+    assert manager.remaining("groq", limits) == 3
+    for _ in range(3):
+        manager.record_request("groq")
+    assert manager.is_exhausted("groq", limits) is True
+
+
+def test_spend_limit_token_override_enforced(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_GROQ_DAILY_TOKEN_LIMIT", "20")
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    limits = {"groq": {"tokens_per_day": 1000}}
+    assert manager.remaining_tokens("groq", limits) == 20
+    manager.record_request("groq", input_tokens=5, output_tokens=5)
+    assert manager.remaining_tokens("groq", limits) == 10
+
+
+def test_invalid_spend_limit_ignored(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("ASH_GROQ_DAILY_REQUEST_LIMIT", "not-a-number")
+    monkeypatch.setenv("ASH_GROQ_DAILY_TOKEN_LIMIT", "-5")
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    limits = {"groq": {"requests_per_day": 100}}
+    assert manager.remaining("groq", limits) == 100
+    assert manager.remaining_tokens("groq", limits) is None
+    assert "Ignoring invalid spend limit" in caplog.text
+    assert "Ignoring non-positive spend limit" in caplog.text
+
+
+def test_spend_limit_only_for_its_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_GROQ_DAILY_REQUEST_LIMIT", "2")
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    limits = {"groq": {"requests_per_day": 100}, "gemini": {"requests_per_day": 100}}
+    assert manager.remaining("groq", limits) == 2
+    assert manager.remaining("gemini", limits) == 100

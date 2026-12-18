@@ -23,6 +23,8 @@ import datetime
 import json
 import logging
 import os
+import platform
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -947,11 +949,14 @@ class LLMRouter:
     def _paid_allowed(self):
         """Return whether paid providers may be used.
 
-        Free-only is explicit (``ASH_FREE_ONLY=1``) or automatic when at
-        least one free provider is available and ``ASH_FREE_ONLY`` is not
-        ``0``. This prevents accidental paid spend while keeping legacy
-        paid-only installations working.
+        ``ASH_ZERO_PAID_MODE=1`` always disables paid providers (zero-paid
+        survival mode). Otherwise free-only is explicit
+        (``ASH_FREE_ONLY=1``) or automatic when at least one free provider is
+        available and ``ASH_FREE_ONLY`` is not ``0``. This prevents accidental
+        paid spend while keeping legacy paid-only installations working.
         """
+        if env_flag("ASH_ZERO_PAID_MODE") is True:
+            return False
         raw = env_flag("ASH_FREE_ONLY")
         if raw is True:
             return False
@@ -1369,6 +1374,121 @@ def classify_failure(exc) -> ProviderFailure:
 def _cooldown_seconds_for(error):
     """Backward-compatible cooldown lookup backed by the typed contract."""
     return classify_failure(error).cooldown_seconds
+
+
+# ---------------------------------------------------------------------------
+# Local AI resource helpers (additive, advisory only).
+#
+# These are read-only, never start a server, never download a model and never
+# change routing. They feed the admin control centre and optional local
+# model selection; unset env vars leave behaviour unchanged.
+# ---------------------------------------------------------------------------
+
+def _env_positive_int(name):
+    """Parse a positive-integer env var; warn+ignore invalid, never assume set."""
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        logger.warning("Ignoring invalid integer env %s=%r.", name, raw)
+        return None
+    if parsed <= 0:
+        logger.warning("Ignoring non-positive integer env %s=%r.", name, raw)
+        return None
+    return parsed
+
+
+def local_max_ram_mb():
+    """Return ``ASH_LOCAL_MAX_RAM_MB`` MiB cap, or ``None`` when unset/invalid."""
+    return _env_positive_int("ASH_LOCAL_MAX_RAM_MB")
+
+
+def local_preferred_model():
+    """Return ``ASH_LOCAL_MODEL``, or ``None`` when unset."""
+    value = os.getenv("ASH_LOCAL_MODEL", "").strip()
+    return value or None
+
+
+def _read_meminfo(path=Path("/proc/meminfo")):
+    """Parse a meminfo file (default ``/proc/meminfo`` on Linux).
+
+    Returns ``{}`` when the file is missing or unreadable. The path parameter
+    exists only so the parser can be tested without touching the host.
+    """
+    info = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if ":" not in line:
+                continue
+            key, _, val = line.partition(":")
+            key = key.strip()
+            first = val.split()[0] if val.split() else "0"
+            num = "".join(ch for ch in first if ch.isdigit())
+            try:
+                info[key] = int(num) if num else None
+            except ValueError:
+                info[key] = None
+    except OSError:
+        return {}
+    return info
+
+
+def local_resource_snapshot():
+    """Read-only snapshot of local RAM for the admin control centre.
+
+    Reads ``/proc/meminfo`` on Linux only; degrades gracefully (all ``None``)
+    on other platforms or when the file is unreadable. Never starts a server
+    and never downloads a model.
+    """
+    meminfo = _read_meminfo()
+    total = meminfo.get("MemTotal")
+    avail = meminfo.get("MemAvailable")
+    return {
+        "platform": platform.system(),
+        "mem_total_kb": total,
+        "mem_available_kb": avail,
+        "mem_total_gb": round(total / (1024 * 1024), 2) if total else None,
+        "mem_available_gb": round(avail / (1024 * 1024), 2) if avail else None,
+    }
+
+
+def _model_params_billions(name):
+    """Estimate parameter count (billions) from a model name, else None."""
+    match = re.search(r"(\d+(?:\.\d+)?)\s*[bB]", name)
+    if not match:
+        return None
+    return float(match.group(1))
+
+
+def _estimated_ram_mb(params_billions):
+    """4-bit GGUF RAM estimate in MiB (~0.62 bytes/param + overhead)."""
+    if params_billions is None:
+        return None
+    return max(256, int(params_billions * 1024 * 0.62) + 512)
+
+
+def ram_aware_model(models, max_ram_mb=None):
+    """Advisory: largest local model whose estimated RAM fits ``max_ram_mb``.
+
+    Returns ``None`` when ``max_ram_mb`` is unset or nothing fits. Advisory
+    only: does not start a server, download a model, or change routing.
+    """
+    if max_ram_mb is None:
+        return None
+    fits = []
+    for name in models:
+        ram = _estimated_ram_mb(_model_params_billions(name))
+        if ram is not None and ram <= max_ram_mb:
+            fits.append((ram, name))
+    if not fits:
+        return None
+    fits.sort(key=lambda item: item[0], reverse=True)
+    return fits[0][1]
 
 
 # Backward/alternate names.

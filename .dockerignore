@@ -1,0 +1,30 @@
+.git
+.gitignore
+.dockerignore
+.env
+.env.*.local
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+.venv/
+venv/
+.build
+
+# Runtime state (created at runtime, not baked into the image).
+automation/state/
+memory/
+
+# Not needed to run the service.
+tests/
+docs/
+archive/
+graphify-out/
+scripts/
+ash.egg-info/
+LICENSE
+NOTICE
+README.md
+CHANGELOG.md
+MANIFEST.in
+requirements-dev.txt

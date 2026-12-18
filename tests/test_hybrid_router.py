@@ -95,3 +95,38 @@ def test_local_only_mode_restricts_available(monkeypatch):
     router = pl.LLMRouter(priority=["gemini", "ollama"], providers=[cloud, ollama])
     router.providers = {"gemini": cloud, "ollama": ollama}
     assert router.available() == ["ollama"]
+
+
+def test_zero_paid_mode_drops_paid_providers(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_ZERO_PAID_MODE", "1")
+    monkeypatch.setenv("ASH_QUOTA_FILE", str(tmp_path / "quota.json"))
+    paid = _fake_provider("openai", result="paid-ok")
+    free = _fake_provider("groq", result="free-ok")
+    router = pl.LLMRouter(priority=["openai", "groq"], providers=[paid, free])
+    router.providers = {"openai": paid, "groq": free}
+    assert router.available() == ["groq"]
+    assert router.chat([{"role": "user", "content": "hi"}]) == "free-ok"
+
+
+def test_zero_paid_mode_offline_when_no_free_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_ZERO_PAID_MODE", "1")
+    monkeypatch.setenv("ASH_QUOTA_FILE", str(tmp_path / "quota.json"))
+    paid = _fake_provider("openai", result="paid-ok")
+    router = pl.LLMRouter(priority=["openai"], providers=[paid])
+    router.providers = {"openai": paid}
+    try:
+        router.chat([{"role": "user", "content": "hi"}])
+    except pl.ProviderError as error:
+        assert "All providers failed" in str(error) or "No providers are available" in str(error)
+    else:
+        raise AssertionError("expected ProviderError")
+
+
+def test_zero_paid_mode_default_unchanged(monkeypatch, tmp_path):
+    monkeypatch.delenv("ASH_ZERO_PAID_MODE", raising=False)
+    monkeypatch.setenv("ASH_QUOTA_FILE", str(tmp_path / "quota.json"))
+    paid = _fake_provider("openai", result="paid-ok")
+    router = pl.LLMRouter(priority=["openai"], providers=[paid])
+    router.providers = {"openai": paid}
+    assert router.available() == ["openai"]
+    assert router.chat([{"role": "user", "content": "hi"}]) == "paid-ok"

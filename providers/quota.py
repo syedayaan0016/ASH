@@ -358,15 +358,70 @@ class QuotaManager:
             return None
         return limits.get(provider_id)
 
+    @staticmethod
+    def _env_int_limit(name):
+        """Parse a positive-integer spend-limit env var.
+
+        Returns ``None`` when unset or invalid. Invalid values are logged once
+        and ignored: a spend limit is never silently assumed to be unlimited.
+        """
+        raw = os.getenv(name)
+        if raw is None:
+            return None
+        value = raw.strip()
+        if not value:
+            return None
+        try:
+            parsed = int(value)
+        except ValueError:
+            logger.warning(
+                "Ignoring invalid spend limit %s=%r; not an integer.", name, raw
+            )
+            return None
+        if parsed <= 0:
+            logger.warning(
+                "Ignoring non-positive spend limit %s=%r.", name, raw
+            )
+            return None
+        return parsed
+
+    @staticmethod
+    def _spend_limits(provider_id):
+        """Per-provider daily spend-limit overrides from env vars.
+
+        Env vars: ``ASH_<PROVIDER>_DAILY_REQUEST_LIMIT`` and
+        ``ASH_<PROVIDER>_DAILY_TOKEN_LIMIT`` where ``<PROVIDER>`` is the
+        uppercased provider id (e.g. ``ASH_GROQ_DAILY_REQUEST_LIMIT``).
+
+        These override (never relax below) the registry-declared limits. A
+        provider id containing hyphens is kept as-is in the env var name.
+        """
+        upper = provider_id.upper()
+        overrides = {}
+        request_limit = QuotaManager._env_int_limit(
+            f"ASH_{upper}_DAILY_REQUEST_LIMIT"
+        )
+        if request_limit is not None:
+            overrides["requests_per_day"] = request_limit
+        token_limit = QuotaManager._env_int_limit(
+            f"ASH_{upper}_DAILY_TOKEN_LIMIT"
+        )
+        if token_limit is not None:
+            overrides["tokens_per_day"] = token_limit
+        return overrides
+
     def remaining(self, provider_id, limits=None):
         """Remaining estimated requests; ``None`` when the limit is unknown.
 
         The result is the smaller of the known request and token budgets so a
         provider is not treated as available after either budget is spent.
+        Env-based spend-limit overrides (see ``_spend_limits``) take
+        precedence over registry-declared limits.
         """
         entry = self.usage(provider_id)
-        configured = self._limits_for(provider_id, limits)
-        if not isinstance(configured, dict):
+        configured = self._limits_for(provider_id, limits) or {}
+        configured.update(self._spend_limits(provider_id))
+        if not configured:
             return None
 
         remaining = []
@@ -382,9 +437,8 @@ class QuotaManager:
     def remaining_tokens(self, provider_id, limits=None):
         """Remaining token budget; ``None`` when unknown."""
         entry = self.usage(provider_id)
-        configured = self._limits_for(provider_id, limits)
-        if not isinstance(configured, dict):
-            return None
+        configured = self._limits_for(provider_id, limits) or {}
+        configured.update(self._spend_limits(provider_id))
         token_limit = configured.get("tokens_per_day")
         if token_limit is None:
             return None

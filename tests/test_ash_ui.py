@@ -857,3 +857,61 @@ def test_live_session_contract():
     # and navigation surfaces are inert while live.
     assert "if (liveActive) stopLive();" in js
     assert "aside.sidebar, nav.tabbar, main.workspace" in js
+
+
+def test_infra_status_requires_session_token():
+    with running_server() as port:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/infra/status")
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+        assert response.status == 401
+        assert b"Missing or invalid session token" in body
+
+
+def test_infra_status_rejects_cross_origin():
+    with running_server() as port:
+        token = session_token(port)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request(
+            "GET", "/api/infra/status",
+            headers={"X-ASH-Token": token, "Origin": "http://evil.example.com"},
+        )
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        assert response.status == 403
+
+
+def test_infra_status_rejects_mutation_methods():
+    with running_server() as port:
+        token = session_token(port)
+        headers = {"X-ASH-Token": token}
+        for method in ("PUT", "DELETE", "PATCH"):
+            status, _, _ = request(port, method, "/api/infra/status", headers=headers)
+            assert status == 405, method
+
+
+def test_infra_status_payload_shape():
+    with running_server() as port:
+        token = session_token(port)
+        status, headers, body = request(
+            port, "GET", "/api/infra/status", headers={"X-ASH-Token": token}
+        )
+        assert status == 200
+        assert headers["Content-Type"].startswith("application/json")
+        payload = json.loads(body)
+        for key in (
+            "zero_paid_mode", "offline_capable", "local_max_ram_mb",
+            "local_preferred_model", "resource", "providers", "quota",
+        ):
+            assert key in payload, key
+        assert isinstance(payload["providers"], dict)
+        assert isinstance(payload["quota"], dict)
+        assert "providers" in payload["quota"]
+        # No secrets/keys are rendered.
+        dumped = json.dumps(payload).lower()
+        for needle in ("secret", "api_key", "access_token", "session_token",
+                       "sk-", "gsk_", "ai_za", "bearer"):
+            assert needle not in dumped, needle

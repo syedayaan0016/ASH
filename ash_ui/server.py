@@ -617,6 +617,42 @@ class Handler(BaseHTTPRequestHandler):
                            "text/html; charset=utf-8", csp=checkout_csp(nonce))
         elif path == "/api/trace":
             self._json(200, dict(LAST_CONTEXT))
+        elif path == "/api/infra/status":
+            # Read-only administrator view: no secrets, no mutation methods.
+            from providers.llm import (
+                local_max_ram_mb,
+                local_preferred_model,
+                local_resource_snapshot,
+                provider_status,
+            )
+            from providers.quota import get_quota_manager
+
+            try:
+                provider_st = provider_status()
+            except Exception:  # noqa: BLE001 - diagnostics must not fail
+                provider_st = {}
+            try:
+                quota_snap = get_quota_manager().snapshot()
+            except Exception:  # noqa: BLE001
+                quota_snap = {"day": None, "providers": {}}
+            try:
+                resource = local_resource_snapshot()
+            except Exception:  # noqa: BLE001
+                resource = {}
+
+            local_available = any(
+                st.get("privacy") == "local" and st.get("available")
+                for st in provider_st.values()
+            )
+            self._json(200, {
+                "zero_paid_mode": os.getenv("ASH_ZERO_PAID_MODE", "") == "1",
+                "offline_capable": bool(local_available),
+                "local_max_ram_mb": local_max_ram_mb(),
+                "local_preferred_model": local_preferred_model(),
+                "resource": resource,
+                "providers": provider_st,
+                "quota": quota_snap,
+            })
         elif path == "/api/conversation/export":
             try:
                 self._json(200, {"messages": load_conversation_history()})
@@ -654,6 +690,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "Proposal not available."})
         else:
             self._json(404, {"error": "not found"})
+
+    def _method_not_allowed(self):
+        self._send(405, json.dumps({"error": "method not allowed"}),
+                   "application/json; charset=utf-8")
+
+    def do_PUT(self):
+        self._method_not_allowed()
+
+    def do_DELETE(self):
+        self._method_not_allowed()
+
+    def do_PATCH(self):
+        self._method_not_allowed()
 
     def do_POST(self):
         if self._reject_cross_site():

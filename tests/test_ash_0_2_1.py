@@ -110,6 +110,49 @@ def test_assistant_success_saves_memory(tmp_path):
     assert msgs[0]["role"] == "user" and msgs[1]["content"] == "Hello there"
 
 
+def test_chat_ai_used_true_on_success(tmp_path):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    ca.LAST_CONTEXT.clear()
+    with patch("core.assistant.llm_chat", return_value="Hello there"):
+        r = ca.chat("hi")
+    assert r == "Hello there"
+    assert ca.LAST_CONTEXT["ai_used"] is True
+
+
+def test_chat_ai_used_false_on_provider_failure(tmp_path):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    ca.LAST_CONTEXT.clear()
+    with patch("core.assistant.llm_chat", side_effect=Exception("request timeout")):
+        r = ca.chat("hi")
+    assert "try again" in r.lower()
+    assert ca.LAST_CONTEXT["ai_used"] is False
+
+
+def test_chat_ai_used_false_when_no_provider_configured(tmp_path, monkeypatch):
+    mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
+    ca.MEMORY = str(mem_file)
+    ca.IDENTITY_FILE = str(ident_file)
+    cm.PROFILE_FILE = prof_file
+    ca.LAST_CONTEXT.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("PERPLEXITY_API_KEY", "")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    # Empty keys: no provider reports available, no exceptions raised.
+    r = ca.chat("hi")
+    assert "isn't configured" in r
+    # No AI provider was consulted for this turn.
+    assert ca.LAST_CONTEXT.get("ai_used") is False
+
+
 def test_personality_applies_without_restart(tmp_path, monkeypatch):
     mem_file, prof_file, ident_file = _setup_dirs(tmp_path)
     ca.MEMORY = str(mem_file)

@@ -292,6 +292,7 @@ def chat(question, input_mode="text"):
 
     if llm_chat is None:
         logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
+        LAST_CONTEXT.update({"ai_used": False})
         return "My AI service isn't available right now. Please try again later."
 
     # Distinguish "no keys configured" from cooldown/failure/unexpected errors.
@@ -315,6 +316,7 @@ def chat(question, input_mode="text"):
         availability_check_failed = True
         logger.warning("Router availability check failed: %s", _sanitize(get_router))
     if (not configured) and (not availability_check_failed):
+        LAST_CONTEXT.update({"ai_used": False})
         return "My API key isn't configured yet."
 
     stored_messages = load_memory()
@@ -390,20 +392,31 @@ def chat(question, input_mode="text"):
         "profanity_permitted": profile["profanity_permitted"],
     })
 
+    ai_used = False
     try:
         answer = llm_chat(llm_messages, temperature=0.8, max_tokens=500)
     except Exception as error:  # noqa: BLE001
         logger.warning("AI provider failure: %s", _sanitize(error))
+        LAST_CONTEXT.update({"ai_used": False})
         return _classify_provider_error(error)
 
     if not isinstance(answer, str) or not answer.strip():
+        LAST_CONTEXT.update({"ai_used": False})
         return "I received an empty response. Let's try again."
+
+    # A non-empty reply from a provider means AI was actually used for this
+    # turn; deterministic offline operations (memory, tasks, settings) keep
+    # ai_used=False so the UI can label output honestly.
+    ai_used = True
 
     stored_messages.extend([
         {"role": "user", "content": question},
         {"role": "assistant", "content": answer},
     ])
-    LAST_CONTEXT.update(policy_flags(question, answer))
+    LAST_CONTEXT.update({
+        "ai_used": ai_used,
+        **policy_flags(question, answer),
+    })
 
     save_memory(stored_messages)
 
