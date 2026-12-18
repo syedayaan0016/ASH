@@ -61,7 +61,11 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 MEMORY = str(PROJECT_ROOT / "memory" / "chat.json")
 IDENTITY_FILE = str(PROJECT_ROOT / "config" / "identity.json")
 
-os.makedirs(PROJECT_ROOT / "memory", exist_ok=True)
+os.makedirs(PROJECT_ROOT / "memory", mode=0o700, exist_ok=True)
+try:
+    os.chmod(PROJECT_ROOT / "memory", 0o700)
+except OSError:
+    pass
 
 
 # Load ASH identity
@@ -167,7 +171,11 @@ SYSTEM = (
 # Conversation memory
 def load_memory():
     try:
-        with open(MEMORY, "r") as file:
+        descriptor = os.open(
+            MEMORY, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        )
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as file:
             data = json.load(file)
 
         if not isinstance(data, list):
@@ -181,14 +189,33 @@ def load_memory():
             and message["content"].strip()
         ][-30:]
 
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError):
         return []
+
+
+def clear_conversation_history():
+    """Remove locally persisted conversation context, temp and backup files."""
+    for filename in (MEMORY, MEMORY + ".tmp", MEMORY + ".backup"):
+        try:
+            os.unlink(filename)
+        except FileNotFoundError:
+            pass
+    LAST_CONTEXT.clear()
+    return True
 
 
 def save_memory(messages):
     try:
-        with open(MEMORY, "w") as file:
+        temporary = MEMORY + ".tmp"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(temporary, flags, 0o600)
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
             json.dump(messages[-30:], file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, MEMORY)
+        os.chmod(MEMORY, 0o600)
 
     except OSError as error:
         print(f"Memory warning: {error}")

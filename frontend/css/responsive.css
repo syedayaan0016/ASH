@@ -1,19 +1,19 @@
 /* ASH responsive layer: reduced motion, no-glass fallback, mobile layout. */
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: .01ms !important;
+    *, *::before, *::after { animation: none !important;
       transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
   /* Static fallback: no backdrop filter, no motion, opaque controls. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .lg-glass { background: rgba(9, 18, 38, 0.94); box-shadow: var(--shadow); }
+    .lg-glass { background: var(--surface); box-shadow: var(--shadow); }
     .orb { animation: none; }
   }
   body.lg-static .orb { animation: none; }
-  body.lg-static .lg-glass { background: rgba(9, 18, 38, 0.92); }
+  body.lg-static .lg-glass { background: var(--surface); }
 
   @media (max-width: 860px) {
     body { overflow: hidden; }
-    .app { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 100dvh; }
+    .app { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1 1 auto; }
     .sidebar { flex: 0 0 auto; flex-direction: row; align-items: center;
       gap: 6px; padding: 8px; overflow: hidden; border-radius: 22px; }
     .sidebar > * { flex: none; }
@@ -21,7 +21,7 @@
     .sidebar details, #razorpayPay { display: none; }
     .brand { gap: 6px; min-width: 0; }
     .brand svg { width: 30px; height: 30px; }
-    .brand h1 { font-size: 17px; letter-spacing: 1px; }
+    .brand-title { font-size: 17px; letter-spacing: 1px; }
     .brand small { display: none; }
     .nav { flex: 1; display: flex; justify-content: flex-end; gap: 2px; padding: 4px; }
     .nav button { width: 42px; min-width: 0; padding: 9px 4px;
@@ -81,7 +81,7 @@
     body.panels-open .sidebar .nav button span { display: inline; }
     body.panels-open .tabbar { display: none; }
     .mobile-only-close { display: none; }
-    body.panels-open .mobile-only-close { display: inline-flex; align-self: flex-end; margin-bottom: 8px; min-height: 40px; padding: 8px 14px; }
+    body.panels-open .mobile-only-close { display: inline-flex; align-self: flex-end; margin-bottom: 8px; min-height: 44px; padding: 8px 14px; }
     .workspace { padding: 14px; }
     .workspace h2 { font-size: 20px; }
     .data-card, .sog-component, .sog-card { min-width: 0; }
@@ -101,6 +101,12 @@
     .composer input { flex-basis: 100%; order: 3; }
     .composer #voice { order: 1; }
     .composer #send { order: 2; flex: 1; }
-    .tabbar button small { font-size: 9px; }
+    .tabbar button small { font-size: 10px; }
     .orb-wrap { flex-direction: column; align-items: flex-start; }
+  }
+
+  /* Very narrow phones: keep every tab target at least 44px wide. */
+  @media (max-width: 340px) {
+    .tabbar { grid-template-columns: none; grid-auto-flow: column;
+      grid-auto-columns: minmax(44px, 1fr); overflow-x: auto; }
   }

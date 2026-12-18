@@ -1,11 +1,8 @@
 """Focused P1 lifecycle tests: no live processes or numeric-PID signals."""
 from __future__ import annotations
 
-import base64
 import json
 import os
-import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -19,6 +16,20 @@ def test_fixed_port_and_loopback_validation():
         daemon._fixed_port(0, "start")
     with pytest.raises(daemon.DaemonError, match="loopback"):
         daemon._numeric_loopback("0.0.0.0")
+
+
+def test_peer_loopback_check():
+    class FakeConn:
+        def __init__(self, peer):
+            class Sock:
+                def getpeername(self):
+                    return peer
+            self.sock = Sock()
+
+    assert daemon._peer_is_expected_loopback(FakeConn(("127.0.0.1", 4321)), 4321)
+    assert daemon._peer_is_expected_loopback(FakeConn(("::1", 4321)), 4321)
+    assert not daemon._peer_is_expected_loopback(FakeConn(("127.0.0.1", 9999)), 4321)
+    assert not daemon._peer_is_expected_loopback(FakeConn(("192.168.1.5", 4321)), 4321)
 
 
 def test_runtime_dir_rejects_absolute_outside_home(monkeypatch, tmp_path):

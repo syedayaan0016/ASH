@@ -138,7 +138,7 @@ def verify_payment_signature(order_id, payment_id, signature):
         f"{order_id}|{payment_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
-    return hmac.compare_digest(expected, signature.strip())
+    return hmac.compare_digest(expected.encode(), signature.strip().encode())
 
 
 def fetch_order(order_id):

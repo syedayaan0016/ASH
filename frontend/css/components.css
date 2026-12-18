@@ -140,5 +140,32 @@
   .sog-wave.live span{animation:none;height:14px;opacity:.7}
 }
 body.lg-static .sog-card, body.lg-static .sog-pill, body.lg-static .sog-btn, body.lg-static .sog-search, body.lg-static .sog-stepper, body.lg-static .sog-volume{
-  backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,24,30,.96);
+  backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface);
+}
+/* Light theme overrides for the SOG tokens and surfaces (contrast fixes). */
+body.light, html.theme-light body{
+  --sog-glass: rgba(255,255,255,.92);
+  --sog-glass-strong: rgba(255,255,255,.97);
+  --sog-red: #b3261e;
+  --sog-green: #0b6b3a;
+}
+body.light .sog-card, html.theme-light body .sog-card{
+  background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.7)), var(--sog-glass);
+  box-shadow: var(--sog-shadow), inset 0 1px 0 rgba(255,255,255,.6);
+}
+body.light .sog-pill, body.light .sog-btn, html.theme-light body .sog-pill, html.theme-light body .sog-btn{
+  background: linear-gradient(180deg, rgba(255,255,255,.94), rgba(255,255,255,.78)), var(--sog-glass);
+  box-shadow: 0 10px 24px rgba(30,58,110,.14), inset 0 1px 0 rgba(255,255,255,.8);
+}
+body.light .sog-btn.good, html.theme-light body .sog-btn.good{color:#0b6b3a}
+body.light .sog-btn.bad, html.theme-light body .sog-btn.bad{color:#b3261e}
+body.light .sog-btn[data-state="confirm"], html.theme-light body .sog-btn[data-state="confirm"]{border-color:rgba(179,38,30,.5); background:linear-gradient(180deg, rgba(179,38,30,.12), var(--sog-glass))}
+body.light .sog-btn[data-state="done"], html.theme-light body .sog-btn[data-state="done"]{border-color:rgba(11,107,58,.5); background:linear-gradient(180deg, rgba(11,107,58,.12), var(--sog-glass))}
+body.light .sog-volume, body.light .sog-stepper, body.light .sog-search, body.light .sog-component, html.theme-light body .sog-volume, html.theme-light body .sog-stepper, html.theme-light body .sog-search, html.theme-light body .sog-component{
+  background: rgba(255,255,255,.6); border-color: var(--stroke);
+}
+body.light .sog-stepper .sog-step-value small, html.theme-light body .sog-stepper .sog-step-value small{ color: var(--muted); }
+body.light .sog-switch-track, html.theme-light body .sog-switch-track{
+  background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.75)), var(--sog-glass);
+  box-shadow: inset 0 2px 8px rgba(30,58,110,.12);
 }

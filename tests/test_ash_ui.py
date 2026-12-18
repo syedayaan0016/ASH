@@ -85,7 +85,8 @@ def test_liquid_glass_material_scope_and_fallback():
 def test_responsive_and_performance_css():
     css = web_css()
     assert "@media (max-width: 860px)" in css
-    assert "100dvh" in css
+    assert "flex: 1 1 auto" in css  # banner-proof app sizing, no fixed 100dvh clip
+    assert "100dvh" not in css
     assert "prefers-reduced-motion" in css
     assert "@supports not" in css
     assert "blur(90px)" not in css
@@ -115,7 +116,7 @@ def test_service_worker_keeps_api_live_and_refreshes_app_script():
     assert "url.pathname.startsWith('/js/')" in worker
     assert "url.pathname.startsWith('/css/')" in worker
     assert "networkFirst(event.request)" in worker
-    assert "ash-beta-shell-v9" in worker
+    assert "ash-beta-shell-v10" in worker
 
 
 def test_service_worker_never_caches_token_or_checkout():
@@ -156,7 +157,7 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
 
     try:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("GET", "/api/status")
+        conn.request("GET", "/api/status", headers={"X-ASH-Token": session_token(port)})
         response = conn.getresponse()
         status = json.loads(response.read())
         assert status["version"] == __version__
@@ -184,7 +185,7 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         conn.close()
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("GET", "/api/trace")
+        conn.request("GET", "/api/trace", headers={"X-ASH-Token": session_token(port)})
         response = conn.getresponse()
         trace = json.loads(response.read())
         assert trace["input_chars"] == 7
@@ -195,7 +196,7 @@ def test_server_serves_status_chat_trace_and_index(monkeypatch):
         conn.request(
             "POST", "/api/chat", body=body,
             headers={"Content-Type": "application/json",
-                     "X-ASH-Token": server.SESSION_TOKEN},
+                     "X-ASH-Token": session_token(port)},
         )
         response = conn.getresponse()
         result = json.loads(response.read())
@@ -238,10 +239,23 @@ def request(port, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         headers = dict(headers or {})
-        headers.setdefault("X-ASH-Token", server.SESSION_TOKEN)
+        headers.setdefault("X-ASH-Token", session_token(port))
         conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
         return response.status, dict(response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def session_token(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", "/")
+        response = conn.getresponse()
+        body = response.read().decode("utf-8")
+        match = re.search(r'<meta name="ash-token" content="([^"]+)"', body)
+        assert response.status == 200 and match
+        return match.group(1)
     finally:
         conn.close()
 
@@ -383,13 +397,30 @@ def test_about_endpoint_is_truthful_and_non_leaky():
     assert any("No analytics" in n for n in payload["notes"])
 
 
+def test_frontend_refresh_and_memory_render_contract():
+    js = web_text("js/app.js")
+    # The three independent refresh reads must be issued together, not awaited
+    # one after another; this is the measured latency improvement.
+    assert "const [status, trace, memory] = await Promise.all([" in js
+    assert "api('/api/status'), api('/api/trace'), api('/api/memory')" in js
+    # Sidebar re-render must be skipped when the visible data has not changed.
+    assert "box.dataset.renderSignature === signature" in js
+    # The delete-confirmation logic is shared by both memory lists.
+    assert "function memoryDeleteButton(item, className, withLabel)" in js
+    assert "function memoryActions(item, node, options)" in js
+    assert "node.appendChild(memoryActions(item, node" in js
+    assert "card.appendChild(memoryActions(item, card" in js
+    assert "dataset.confirm === '1'" in js
+
+
 def test_about_screen_contract_and_sanitized_errors(monkeypatch):
     html = web_text("js/app.js")
     assert "About, Privacy & Legal" in html
     assert "Privacy policy (local beta)" in html
     assert "operator/legal review required" in html.lower()
     assert "No analytics" in html
-    assert "Clear temporary conversation" in html
+    assert "Clear saved conversation" in html
+    assert "Export conversation (JSON)" in html
 
     # S1: local storage read errors must not leak raw OSError text/paths.
     def boom():
@@ -397,7 +428,7 @@ def test_about_screen_contract_and_sanitized_errors(monkeypatch):
     monkeypatch.setattr(server, "list_memories", boom)
     with running_server() as port:
         status, _, body = request(port, "GET", "/api/memory",
-                                  headers={"X-ASH-Token": server.SESSION_TOKEN})
+                                  headers={"X-ASH-Token": session_token(port)})
     assert status == 200
     payload = json.loads(body)
     assert payload["warning"] == "Memory is unavailable."
@@ -412,6 +443,9 @@ def test_local_api_requires_session_token():
             ("POST", "/api/chat"), ("POST", "/api/proposals/decide"),
             ("GET", "/api/images/history"),
             ("POST", "/api/images/history/delete"),
+            ("GET", "/api/status"), ("GET", "/api/trace"),
+            ("GET", "/api/tasks"), ("GET", "/api/proposals/content?file=x"),
+            ("GET", "/api/payments/status?order=x"),
         ):
             status, _, _ = request(port, method, path,
                                 body="{}" if method == "POST" else None,
@@ -420,16 +454,28 @@ def test_local_api_requires_session_token():
             assert status == 401
 
 
+def test_session_tokens_are_unique_per_server_instance():
+    with running_server() as first, running_server() as second:
+        first_token = session_token(first)
+        second_token = session_token(second)
+        assert first_token != second_token
+        status, _, _ = request(
+            first, "GET", "/api/status",
+            headers={"X-ASH-Token": second_token},
+        )
+        assert status == 401
+
+
 def test_null_origin_gets_are_rejected_without_cors_or_token():
     with running_server() as port:
         for path in ("/", "/api/status", "/api/memory", "/api/images/history"):
             status, headers, body = request(
                 port, "GET", path,
-                headers={"Origin": "null", "X-ASH-Token": server.SESSION_TOKEN},
+                headers={"Origin": "null", "X-ASH-Token": session_token(port)},
             )
             assert status == 403
             assert headers.get("Access-Control-Allow-Origin") is None
-            assert server.SESSION_TOKEN.encode() not in body
+            assert session_token(port).encode() not in body
 
 
 def test_untrusted_and_wrong_port_get_origins_are_rejected():
@@ -444,7 +490,7 @@ def test_untrusted_and_wrong_port_get_origins_are_rejected():
             )
             assert status == 403
             assert headers.get("Access-Control-Allow-Origin") is None
-            assert server.SESSION_TOKEN.encode() not in body
+            assert session_token(port).encode() not in body
 
 
 def test_private_get_requires_its_session_token_without_leaking_originless_data():
@@ -452,7 +498,7 @@ def test_private_get_requires_its_session_token_without_leaking_originless_data(
         status, _, body = request(port, "GET", "/api/memory",
                                   headers={"X-ASH-Token": "wrong-token"})
         assert status == 401
-        assert server.SESSION_TOKEN.encode() not in body
+        assert session_token(port).encode() not in body
 
 
 def test_legitimate_loopback_and_originless_gets_are_allowed():
@@ -463,7 +509,7 @@ def test_legitimate_loopback_and_originless_gets_are_allowed():
         )
         assert status == 200
         assert headers.get("Access-Control-Allow-Origin") is None
-        assert server.SESSION_TOKEN.encode() in body
+        assert session_token(port).encode() in body
 
         status, headers, _ = request(port, "GET", "/api/status")
         assert status == 200
@@ -475,11 +521,50 @@ def test_security_headers_are_sent():
         status, headers, _ = request(port, "GET", "/")
     assert status == 200
     assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Permissions-Policy"] == "camera=(), geolocation=(), microphone=(self)"
+    assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
     assert headers["X-Frame-Options"] == "DENY"
     assert headers["Referrer-Policy"] == "no-referrer"
     csp = headers["Content-Security-Policy"]
     assert "script-src 'self'" in csp
     assert "frame-ancestors 'none'" in csp
+
+
+def test_chat_api_has_general_abuse_limit(monkeypatch):
+    monkeypatch.setattr(server, "chat", lambda message: "ok")
+    with running_server() as port:
+        token = session_token(port)
+        result = None
+        for _ in range(13):
+            result = request(
+                port, "POST", "/api/chat", body=json.dumps({"message": "hi"}),
+                headers={"Content-Type": "application/json",
+                         "X-ASH-Token": token},
+            )
+        assert result[0] == 429
+
+
+def test_conversation_export_and_confirmed_clear_are_authenticated(monkeypatch):
+    saved = [{"role": "user", "content": "private note"}]
+    cleared = []
+    monkeypatch.setattr(server, "load_conversation_history", lambda: saved)
+    monkeypatch.setattr(server, "clear_conversation_history", lambda: cleared.append(True))
+    with running_server() as port:
+        status, _, body = request(port, "GET", "/api/conversation/export")
+        assert status == 200
+        assert json.loads(body)["messages"] == saved
+        status, _, _ = request(
+            port, "POST", "/api/conversation/clear", body="{}",
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 400
+        status, _, body = request(
+            port, "POST", "/api/conversation/clear",
+            body=json.dumps({"confirm": True}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 200 and json.loads(body)["cleared"] is True
+        assert cleared == [True]
 
 
 def test_app_js_is_served():
@@ -593,4 +678,96 @@ def test_status_payload_survives_corrupt_state(monkeypatch):
     monkeypatch.setattr(server.dev, "list_tasks", broken)
     payload = server.status_payload()
     assert payload["counts"]["tasks"] == 0
-    assert "unreadable" in payload["state_error"]
+    assert payload["state_error"] == "Local runtime state is unavailable."
+
+
+def test_light_theme_component_overrides_and_contrast_fixes():
+    components_css = web_text("css/components.css")
+    theme_css = web_text("css/theme.css")
+    responsive_css = web_text("css/responsive.css")
+    # Light mode must override the hardcoded dark SOG surfaces/colors.
+    assert "body.light" in components_css
+    assert "--sog-green: #0b6b3a" in components_css
+    assert "--sog-red: #b3261e" in components_css
+    # Long unbroken text must wrap in chat bubbles.
+    assert "overflow-wrap: anywhere" in theme_css
+    # The gradient send button / BETA badge must not use white text on the
+    # light gradient (contrast failure in dark mode).
+    assert "color: #04223a" in theme_css
+    # Static glass fallback must use the themed surface, not a hardcoded dark rgba.
+    assert "rgba(24,24,30,.96)" not in components_css
+    assert "rgba(9, 18, 38" not in responsive_css
+
+
+def test_frontend_busy_state_and_workspace_render_guard():
+    js = web_text("js/app.js")
+    # The refresh button must give feedback while a refresh is in flight.
+    assert "Refreshing…" in js
+    assert "refreshBtn.textContent = 'Refresh status'" in js
+    # Workspace memory re-render must skip unchanged data.
+    assert "list.dataset.renderSignature === signature" in js
+    # Status live regions must only be updated on change.
+    assert "function setTextIfChanged" in js
+    # The Razorpay checkout URL must carry the session token.
+    assert "token=' + encodeURIComponent(ASH_TOKEN)" in js
+    # Constant-time comparison must tolerate non-ASCII header values.
+    server_src = (ROOT / "ash_ui" / "server.py").read_text(encoding="utf-8")
+    assert "def constant_time_equal" in server_src
+
+
+def test_constant_time_equal_handles_non_ascii():
+    import hmac as _hmac
+    from ash_ui.server import constant_time_equal
+    assert constant_time_equal("é", "é") is True
+    assert constant_time_equal("é", "e") is False
+    assert constant_time_equal("", "") is True
+    assert constant_time_equal(None, "x") is False
+    # It must not raise for non-ASCII (hmac.compare_digest raises TypeError
+    # when given two str with non-ASCII).
+    import pytest
+    with pytest.raises(TypeError):
+        _hmac.compare_digest("é", "é")
+
+
+def test_frontend_completion_contract():
+    html = server.index_html()
+    js = web_text("js/app.js")
+    worker = web_text("sw.js")
+    theme_css = web_text("css/theme.css")
+    # Pre-paint theme restore loads before the stylesheets and is cached.
+    assert html.index("/js/theme-init.js") < html.index("/css/theme.css")
+    assert "/js/theme-init.js" in worker
+    assert "/js/theme-init.js" in server.STATIC_TEXT
+    assert "html.theme-light body" in theme_css
+    assert "color-scheme: dark" in theme_css
+    assert "color-scheme: light" in theme_css
+    assert "document.documentElement.classList.toggle('theme-light'" in js
+    assert "meta[name=\"theme-color\"]" in js
+    # Valid heading structure: sr-only h1, styled span brand title.
+    assert '<h1 class="sr-only">ASH</h1>' in html
+    assert "<h1>ASH" not in html
+    assert 'class="brand-title"' in html
+    assert ".brand-title" in theme_css
+    # Workspace is no longer a live region; screen changes focus its heading.
+    assert 'id="workspace" hidden aria-live' not in html
+    assert 'id="workspaceTitle" tabindex="-1"' in html
+    assert "$('workspaceTitle')?.focus({ preventScroll: true })" in js
+    # More sheet: inert background + focus restore.
+    assert "setAttribute('inert', '')" in js
+    assert "removeAttribute('inert')" in js
+    assert "focusInside" in js
+    # Clipboard fallback restores focus; stepper announces and disables bounds.
+    assert "previousFocus.focus({ preventScroll: true })" in js
+    assert "minus.disabled = v <= 3; plus.disabled = v >= 20;" in js
+    assert "Loading source…" in js
+    # Tiny-type floor (no 8px badges).
+    assert ".badge { font-size: 11px;" in theme_css
+
+
+def test_android_voice_permission_flow():
+    kotlin = (ROOT / "android/app/src/main/java/com/antigem/ashnative/MainActivity.kt").read_text(encoding="utf-8")
+    # Permission grant resumes listening without a second tap.
+    assert "onRequestPermissionsResult" in kotlin
+    assert "micConsentPending" in kotlin
+    # A missing recognizer must fail cleanly instead of reporting success.
+    assert "val activeRecognizer = recognizer ?: return false" in kotlin

@@ -1,14 +1,42 @@
 """Tests for core.assistant CLI configuration gating."""
 import json
+import os
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import core.assistant as ca
+
+
+def test_conversation_history_uses_private_atomic_file(monkeypatch, tmp_path):
+    memory_dir = tmp_path / "memory"
+    monkeypatch.setattr(ca, "MEMORY", str(memory_dir / "chat.json"))
+    memory_dir.mkdir(mode=0o700)
+    ca.save_memory([{"role": "user", "content": "private"}])
+    path = Path(ca.MEMORY)
+    assert json.loads(path.read_text()) == [{"role": "user", "content": "private"}]
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert not path.with_name(path.name + ".tmp").exists()
+
+
+def test_conversation_clear_removes_backup_file(monkeypatch, tmp_path):
+    memory_dir = tmp_path / "memory"
+    monkeypatch.setattr(ca, "MEMORY", str(memory_dir / "chat.json"))
+    memory_dir.mkdir(mode=0o700)
+    path = Path(ca.MEMORY)
+    path.write_text("[]")
+    backup = Path(str(path) + ".backup")
+    backup.write_text("[]")
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text("[]")
+    assert ca.clear_conversation_history() is True
+    assert not path.exists()
+    assert not tmp.exists()
+    assert not backup.exists()
 
 
 def test_chat_records_privacy_safe_trace():

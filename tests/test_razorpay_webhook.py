@@ -10,6 +10,7 @@ import pytest
 
 from payments import orders, razorpay
 from payments.ledger import list_events, totals
+from payments import webhook_server
 from payments.webhook_server import create_webhook_server
 
 
@@ -69,7 +70,8 @@ def test_signed_captured_event_credits_order_once(server, monkeypatch):
     orders.create_order_record("order_test_1", "razorpay", 5000, "INR",
                                receipt="ash_receipt_1")
     monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
-        "id": pid, "status": "captured", "amount": 5000, "currency": "INR",
+        "id": pid, "order_id": "order_test_1", "status": "captured",
+        "amount": 5000, "currency": "INR",
     })
     body = _payload("evt_razorpay_1")
     assert _post(server, body, _sign(body)) == (200, "ok")
@@ -79,6 +81,36 @@ def test_signed_captured_event_credits_order_once(server, monkeypatch):
     # Same event id replay: no new credit.
     assert _post(server, body, _sign(body)) == (200, "duplicate")
     assert totals() == {"paid_events": 1, "amount_minor": 5000}
+
+
+def test_reconciliation_records_security_event(server, monkeypatch):
+    events = []
+    monkeypatch.setattr(webhook_server, "_audit_payment", lambda event: events.append(event))
+    orders.create_order_record("order_test_1", "razorpay", 5000, "INR")
+    monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
+        "id": pid, "order_id": "order_test_1", "status": "captured",
+        "amount": 5000, "currency": "INR",
+    })
+    body = _payload("evt_audit_ok")
+    assert _post(server, body, _sign(body))[0] == 200
+    assert events == ["payment.webhook_reconciled"]
+
+    # A duplicate event must not record a second reconciliation.
+    assert _post(server, body, _sign(body))[0] == 200
+    assert events == ["payment.webhook_reconciled"]
+
+
+def test_failed_reconciliation_records_no_security_event(server, monkeypatch):
+    events = []
+    monkeypatch.setattr(webhook_server, "_audit_payment", lambda event: events.append(event))
+    orders.create_order_record("order_test_1", "razorpay", 5000, "INR")
+    monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
+        "id": pid, "order_id": "order_other_1", "status": "captured",
+        "amount": 5000, "currency": "INR",
+    })
+    body = _payload("evt_audit_wrong_order")
+    assert _post(server, body, _sign(body))[0] == 400
+    assert events == []
 
 
 def test_invalid_signature_is_rejected(server, monkeypatch):
@@ -91,9 +123,22 @@ def test_invalid_signature_is_rejected(server, monkeypatch):
 def test_amount_mismatch_does_not_credit(server, monkeypatch):
     orders.create_order_record("order_test_1", "razorpay", 5000, "INR")
     monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
-        "id": pid, "status": "captured", "amount": 1000, "currency": "INR",
+        "id": pid, "order_id": "order_test_1", "status": "captured",
+        "amount": 1000, "currency": "INR",
     })
     body = _payload("evt_mismatch", amount=1000)
+    assert _post(server, body, _sign(body))[0] == 400
+    assert orders.get_order("order_test_1")["status"] == "created"
+    assert totals()["paid_events"] == 0
+
+
+def test_payment_from_another_order_does_not_credit(server, monkeypatch):
+    orders.create_order_record("order_test_1", "razorpay", 5000, "INR")
+    monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
+        "id": pid, "order_id": "order_other_1", "status": "captured",
+        "amount": 5000, "currency": "INR",
+    })
+    body = _payload("evt_wrong_order")
     assert _post(server, body, _sign(body))[0] == 400
     assert orders.get_order("order_test_1")["status"] == "created"
     assert totals()["paid_events"] == 0
@@ -112,7 +157,8 @@ def test_uncaptured_payment_is_ignored(server, monkeypatch):
 def test_different_event_same_payment_cannot_double_credit(server, monkeypatch):
     orders.create_order_record("order_test_1", "razorpay", 5000, "INR")
     monkeypatch.setattr(razorpay, "fetch_payment", lambda pid: {
-        "id": pid, "status": "captured", "amount": 5000, "currency": "INR",
+        "id": pid, "order_id": "order_test_1", "status": "captured",
+        "amount": 5000, "currency": "INR",
     })
     first = _payload("evt_1")
     second = _payload("evt_2")  # same payment id, different event id

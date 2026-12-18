@@ -34,6 +34,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     private lateinit var webView: WebView
     private var recognizer: SpeechRecognizer? = null
+    private var micConsentPending = false
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
@@ -221,9 +222,31 @@ class MainActivity : Activity(), RecognitionListener {
         return result as T
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MIC_REQUEST) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (micConsentPending) {
+            micConsentPending = false
+            if (granted) {
+                // The first voice tap asked for permission; start listening now
+                // instead of forcing a second tap.
+                startListening()
+            } else {
+                Toast.makeText(this, "Microphone permission denied.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun startListening(): Boolean {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            micConsentPending = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
             return false
         }
@@ -233,8 +256,9 @@ class MainActivity : Activity(), RecognitionListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
+        val activeRecognizer = recognizer ?: return false
         return try {
-            recognizer?.startListening(intent)
+            activeRecognizer.startListening(intent)
             true
         } catch (error: SecurityException) {
             Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_SHORT).show()

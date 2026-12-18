@@ -81,8 +81,12 @@ def db_path(path=None):
 
 def _connect(path=None):
     target = db_path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    if target.is_symlink():
+        raise ValueError("Payment database path must not be a symlink.")
     connection = sqlite3.connect(str(target), timeout=10)
+    os.chmod(target, 0o600)
     connection.row_factory = sqlite3.Row
     connection.executescript(SCHEMA)
     return connection

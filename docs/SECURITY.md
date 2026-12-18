@@ -43,15 +43,17 @@
 - Binds loopback only (`127.0.0.1`, `localhost`, `::1`).
 - Rejects requests whose `Host` header is not a loopback name, which blocks DNS-rebinding attacks from web pages.
 - `POST` requires `Content-Type: application/json` and a same-origin (or absent) `Origin` header.
+- Every API route requires a random token scoped to the running server. It is injected in the dynamic shell and stripped before service-worker caching.
+- The Razorpay checkout page (`/pay/razorpay`) requires the session token **or** an order-scoped capability (`HMAC(session_token, "pay:<order_id>")`), sent as the `X-ASH-Token` header or the `token` query parameter. The server appends the capability to checkout URLs, and the page embeds only the capability — never the session token — for its retry/verify/cancel calls. Payment-action endpoints accept the session token or the capability bound to that call's `order_id`.
 - Served with a strict Content-Security-Policy (`script-src 'self'`, no inline script), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `nosniff` and `no-store`.
-- There is no login token: any other local app on the device can still call loopback. The checks protect against web content and rebinding, not against other local software.
+- This is a local single-user design, not authentication against malicious software on the device. A local process can request the shell and read its token. Do not bind the server to a LAN or public interface.
 
 ## Image generation and history
 
 - Generation is performed by an explicitly selected adapter; provider cost,
   setup state and prompt-sharing limitations are shown before the request.
-- Generation and history writes require the per-server session token, same-origin
-  JSON, bounded request bodies, validated prompt/size values and a rate limit.
+- Generation and history access require the per-server session token, same-origin
+  JSON, bounded request bodies, validated prompt/size values and rate limits.
   The client requires a separate consent checkbox for every generation.
 - Provider keys stay on the backend. Only the prompt is sent to the selected
   provider after consent; generated image bytes are never uploaded by ASH.
@@ -59,8 +61,10 @@
 - Image history uses parameterized SQLite queries in
   `automation/state/images.db`; only prompt and generation metadata are stored,
   and the database file is mode `0600`. It is local plaintext, not encrypted.
-  The generated image stays under `generated/` and is served only by a
-  validated basename.
+  Generated image URLs carry a server-session signature with a 6-hour
+  machine-readable expiry (`sig` + `exp` query parameters) and are served by a
+  validated basename. Images are limited to 20 MiB and saved mode `0600` in a
+  mode `0700` directory.
 - History responses require the session token and reject malformed stored
   filenames. Deletion requires a second explicit UI action and is scoped to one
   row/file. There is no password-based user login, so ASH stores no passwords.
@@ -108,6 +112,9 @@ See [`docs/PAYMENTS.md`](PAYMENTS.md). Summary:
 
 ## Known limits
 
+- SQLite state writers reject a pre-existing symlink and force mode `0600` before connecting. A theoretical same-user swap between the check and `sqlite3.connect` remains; it is not exploitable by other users (state directories are `0700`) and a same-user process is already inside the documented trust boundary. Accepted residual.
+- Voice input uses the operating system / browser speech-recognition service (Android `SpeechRecognizer` or Web Speech API); captured speech may leave the device through that service. There is no local speech-to-text backend in this build.
 - There is no OS sandbox. Treat generated proposals as untrusted until reviewed.
-- SharedPreferences-style state files are plain JSON with POSIX locks; they are local-only and not encrypted.
+- Memory, conversation, generated image, and payment database files use owner-only filesystem permissions. They remain local plaintext and are not encrypted.
+- API rate limits are in-process and reset when the server restarts. They reduce bursts but are not distributed quotas or a defense against a hostile local process.
 - Licensed under Apache-2.0 (see `LICENSE`).

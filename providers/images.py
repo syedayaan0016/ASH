@@ -30,6 +30,7 @@ GEMINI_IMAGE_API = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
 TIMEOUT = 60
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "generated"
 POLLINATIONS_INTERVAL = 45
@@ -66,12 +67,21 @@ def _extension(raw):
 
 
 def _save(raw, provider, path=None):
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise ImageError("Provider returned an empty image.")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ImageError("Provider image exceeds the 20 MiB size limit.")
     extension = _extension(raw)
     destination = Path(path) if path is not None else (
         OUTPUT_DIR / f"ash-{provider}-{int(time.time())}-{uuid.uuid4().hex[:8]}.{extension}"
     )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(raw)
+    destination.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(destination.parent, 0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(destination, flags, 0o600)
+    os.fchmod(descriptor, 0o600)
+    with os.fdopen(descriptor, "wb") as output:
+        output.write(raw)
     return {
         "provider": provider,
         "path": str(destination.relative_to(PROJECT_ROOT))
@@ -138,16 +148,37 @@ def _generate_openai(prompt, size, quality, path):
     return result
 
 
-def _generate_cloudflare(prompt, size, path):
+def _cloudflare_account():
     account = _env("CLOUDFLARE_ACCOUNT_ID")
-    token = _env("CLOUDFLARE_API_TOKEN")
+    if not account:
+        return ""
+    # Cloudflare account IDs are hex-like identifiers; reject path-breaking input.
+    if not all(ch.isalnum() or ch in "-_" for ch in account) or len(account) > 128:
+        raise ImageError("cloudflare: CLOUDFLARE_ACCOUNT_ID is invalid.")
+    return account
+
+
+def _cloudflare_token():
+    return (_env("CLOUDFLARE_API_TOKEN")
+            or _env("CLOUDFLARE_WORKERS_AI_API_KEY"))
+
+
+def _generate_cloudflare(prompt, size, path):
+    account = _cloudflare_account()
+    token = _cloudflare_token()
     if not account or not token:
-        raise ImageError("CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN not configured.")
+        raise ImageError(
+            "Cloudflare image generation is not configured: needs CLOUDFLARE_ACCOUNT_ID and "
+            "CLOUDFLARE_API_TOKEN (or CLOUDFLARE_WORKERS_AI_API_KEY)."
+        )
     width, height = (int(part) for part in size.split("x"))
     try:
         response = requests.post(
-            CLOUDFLARE_API.format(account=account),
-            headers={"Authorization": f"Bearer {token}"},
+            CLOUDFLARE_API.format(account=quote(account, safe="")),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
             json={"prompt": prompt, "width": width, "height": height,
                   "num_steps": 4},
             timeout=TIMEOUT,
@@ -160,8 +191,20 @@ def _generate_cloudflare(prompt, size, path):
         data = response.json() if response.content else {}
     except ValueError as error:
         raise ImageError("cloudflare: invalid response") from error
-    encoded = data.get("result") if isinstance(data, dict) else None
-    if not isinstance(encoded, str) or not encoded:
+    result_payload = data.get("result") if isinstance(data, dict) else None
+    encoded = None
+    if isinstance(result_payload, dict):
+        encoded = result_payload.get("image")
+    elif isinstance(result_payload, str):
+        encoded = result_payload
+    if not encoded:
+        # Some Workers AI responses may include an image in a different key.
+        if isinstance(result_payload, dict):
+            for value in result_payload.values():
+                if isinstance(value, str) and len(value) > 100:
+                    encoded = value
+                    break
+    if not encoded:
         raise ImageError("cloudflare: no image data returned.")
     result = _save(_decode_b64(encoded), "cloudflare", path)
     result.update(model="flux-1-schnell", size=size, live=True)
@@ -198,16 +241,27 @@ def _generate_gemini(prompt, size, path):
     orientation = (
         "square" if width == height else "portrait" if height > width else "landscape"
     )
+    aspect = f"{width}x{height}"
+    payload = {
+        "contents": [{"role": "user", "parts": [{
+            "text": (
+                f"Generate a {orientation} image ({aspect}). "
+                f"Return only the image. Prompt: {prompt}"
+            ),
+        }]}],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+            "imageConfig": {"aspectRatio": "1:1" if width == height else ("3:4" if height > width else "4:3")},
+        },
+    }
     try:
         response = requests.post(
             GEMINI_IMAGE_API.format(model=quote(model, safe="")),
-            params={"key": key},
-            json={
-                "contents": [{"role": "user", "parts": [{
-                    "text": f"Generate a {orientation} image: {prompt}",
-                }]}],
-                "generationConfig": {"responseModalities": ["IMAGE"]},
+            headers={
+                "x-goog-api-key": key,
+                "Content-Type": "application/json",
             },
+            json=payload,
             timeout=TIMEOUT,
         )
     except requests.RequestException as error:
@@ -227,7 +281,12 @@ def _generate_gemini(prompt, size, path):
             result = _save(_decode_b64(encoded), "gemini", path)
             result.update(model=model, size=size, live=False)
             return result
-    raise ImageError("gemini: no image data returned (quota or prompt refusal).")
+    # Surface a safe refusal/finish reason when present.
+    reason = ""
+    if candidates:
+        reason = str(candidates[0].get("finishReason") or "")[:80]
+    detail = f" ({reason})" if reason else ""
+    raise ImageError("gemini: no image data returned" + detail + ".")
 
 
 def generate_image(prompt, size="1024x1024", quality="auto", provider=None,

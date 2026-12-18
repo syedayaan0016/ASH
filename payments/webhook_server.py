@@ -21,6 +21,15 @@ PAID_EVENTS = {
 }
 
 
+def _audit_payment(event):
+    """Record a fixed-shape security event without ever affecting payment flow."""
+    try:
+        from core.security_audit import record_security_event
+        record_security_event(event)
+    except (ImportError, OSError, ValueError):
+        pass
+
+
 def _event_fields(payload):
     """Extract the few metadata fields the ledger stores."""
     try:
@@ -87,6 +96,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
         if order is None:
             self._reply(500, "unknown order")
             return False
+        already_paid = order["status"] == "paid"
         try:
             payment = razorpay.fetch_payment(payment_id)
         except PaymentError:
@@ -94,6 +104,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return False
         if not razorpay.reconcile_payment(payment):
             self._reply(200, "ignored: payment not captured")
+            return False
+        if payment.get("order_id") != order_id:
+            self._reply(400, "payment does not match order")
             return False
         try:
             orders.confirm_paid(
@@ -104,6 +117,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._reply(400, str(error)[:200])
             return False
+        if not already_paid:
+            _audit_payment("payment.webhook_reconciled")
         return True
 
     def do_POST(self):

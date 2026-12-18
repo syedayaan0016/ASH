@@ -1,6 +1,7 @@
 """Image provider tests: offline, mocked, no paid calls."""
 import base64
 import json
+import os
 
 import pytest
 
@@ -138,13 +139,17 @@ def test_gemini_generation_mocked(monkeypatch):
             ]}}]}
 
     def fake_post(url, **kwargs):
-        captured.update(url=url, params=kwargs.get("params"), payload=kwargs.get("json"))
+        captured.update(
+            url=url, headers=kwargs.get("headers"),
+            params=kwargs.get("params"), payload=kwargs.get("json"),
+        )
         return Response()
 
     monkeypatch.setattr(images.requests, "post", fake_post)
     result = images.generate_image("a bat", size="1024x1536", provider="gemini")
     assert "gemini-2.5-flash-image" in captured["url"]
-    assert captured["params"]["key"] == "gm-test-secret"
+    assert captured["headers"]["x-goog-api-key"] == "gm-test-secret"
+    assert captured["params"] is None
     assert "portrait" in captured["payload"]["contents"][0]["parts"][0]["text"]
     assert result["provider"] == "gemini"
     assert result["format"] == "jpg"
@@ -166,13 +171,23 @@ def test_gemini_requires_key_and_reports_quota(monkeypatch):
             return {"candidates": [{"content": {"parts": [{"text": "refused"}]}}]}
 
     monkeypatch.setattr(images.requests, "post", lambda url, **kw: Response())
-    with pytest.raises(images.ImageError, match="quota or prompt refusal"):
+    with pytest.raises(images.ImageError, match="no image data returned"):
         images.generate_image("a bat", provider="gemini")
 
 
 def test_unknown_provider_rejected():
     with pytest.raises(images.ImageError, match="Unknown image provider"):
         images.generate_image("a bat", provider="nope")
+
+
+def test_saved_images_are_private_and_bounded(monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "OUTPUT_DIR", tmp_path / "generated")
+    result = images._save(b"\x89PNG\r\n\x1a\nimage", "test")
+    output = images.PROJECT_ROOT / result["path"]
+    assert os.stat(output).st_mode & 0o777 == 0o600
+    assert os.stat(output.parent).st_mode & 0o777 == 0o700
+    with pytest.raises(images.ImageError, match="20 MiB"):
+        images._save(b"\x89PNG\r\n\x1a\n" + b"x" * (images.MAX_IMAGE_BYTES + 1), "test")
 
 
 def test_pollinations_generation_mocked(monkeypatch):

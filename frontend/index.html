@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<script src="/js/theme-init.js"></script>
 <title>ASH · Liquid Glass</title>
 <meta name="description" content="ASH is a local-first personal AI assistant. This beta interface runs on your device and gives you control over memory, providers, and automation.">
 <meta name="ash-token" content="__ASH_TOKEN__">
@@ -29,15 +30,16 @@
     <strong>Static UI preview — local backend unavailable.</strong> Features and data are not active on this host (chat, memory, tasks, images, payments, export, live status). This hosted preview is not a private local ASH session. For real use, run ASH locally on your own device.
   </div>
   <div class="app">
-    <aside class="glass sidebar">
+    <aside class="glass sidebar" id="sidebar">
       <button type="button" id="closePanels" class="ghost sog-btn mobile-only-close" aria-label="Close panels">Close</button>
+      <h1 class="sr-only">ASH</h1>
       <button type="button" class="brand brand-home" id="brandHome" aria-label="Go to ASH home">
         <svg viewBox="0 0 64 64" aria-hidden="true">
           <path d="M32 8 C26 18 18 20 10 18 C14 26 12 34 8 40 C16 38 22 42 26 50 C28 45 30 44 32 44 C34 44 36 45 38 50 C42 42 48 38 56 40 C52 34 50 26 54 18 C46 20 38 18 32 8 Z"
                 fill="none" stroke="#67f0ff" stroke-width="2.4" stroke-linejoin="round"/>
         </svg>
         <span class="brand-copy">
-          <h1>ASH <span class="beta">BETA</span></h1>
+          <span class="brand-title">ASH <span class="beta">BETA</span></span>
           <small>AUTONOMOUS SMART HELPER · LIQUID GLASS</small>
         </span>
       </button>
@@ -96,6 +98,7 @@
           <option value="custom">Custom</option>
         </select>
         <input id="personalityTone" aria-label="Tone description" placeholder="Tone description" maxlength="300" style="margin-top:8px">
+        <textarea id="personalityCustom" aria-label="Custom instructions" placeholder="Custom instructions (used when mode is Custom)" maxlength="1000" rows="3" style="margin-top:8px;width:100%"></textarea>
         <label class="note" for="personalityProfanity" style="display:block;margin-top:8px">
           <input id="personalityProfanity" type="checkbox"> Profanity permitted as style
         </label>
@@ -150,8 +153,8 @@
       </form>
     </main>
 
-    <main class="glass workspace" id="workspace" hidden aria-live="polite">
-      <h2 id="workspaceTitle">Workspace</h2>
+    <main class="glass workspace" id="workspace" hidden>
+      <h2 id="workspaceTitle" tabindex="-1">Workspace</h2>
       <p id="workspaceHelp"></p>
       <div class="data-list" id="workspaceData"></div>
     </main>
@@ -164,7 +167,7 @@
     <button data-screen="tasks" aria-label="Tasks">▤<small>Tasks</small></button>
     <button data-screen="images" aria-label="Image studio">▧<small>Images</small></button>
     <button data-screen="about" aria-label="About and privacy">ⓘ<small>About</small></button>
-    <button id="moreTab" type="button" aria-label="More panels" aria-expanded="false">⋯<small>More</small></button>
+    <button id="moreTab" type="button" aria-label="More panels" aria-expanded="false" aria-controls="sidebar">⋯<small>More</small></button>
   </nav>
 
 <script src="/js/api.js" defer></script>

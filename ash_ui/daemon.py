@@ -509,14 +509,19 @@ def _authority(host, port):
     return formatted, f"{formatted}:{int(port)}"
 
 
+def _peer_is_expected_loopback(conn, port):
+    """Verify a connected socket really reached the requested loopback port."""
+    peer = conn.sock.getpeername()
+    peer_ip = ipaddress.ip_address(peer[0])
+    return peer_ip.is_loopback and int(peer[1]) == int(port)
+
+
 def _request_control(host, port, token, path, *, expected_instance=None, timeout=2):
     address, host_header = _authority(host, port)
     conn = http.client.HTTPConnection(address, int(port), timeout=timeout)
     try:
         conn.connect()
-        peer = conn.sock.getpeername()
-        peer_ip = ipaddress.ip_address(peer[0])
-        if not peer_ip.is_loopback or int(peer[1]) != int(port):
+        if not _peer_is_expected_loopback(conn, port):
             raise DaemonError("Control connection peer is not the expected loopback endpoint.")
         body = (json.dumps({"instance_id": expected_instance}).encode("utf-8")
                 if path == SHUTDOWN_PATH else None)
@@ -550,14 +555,14 @@ def _public_port_status(host, port, timeout=1):
     conn = http.client.HTTPConnection(address, int(port), timeout=timeout)
     try:
         conn.connect()
-        peer = conn.sock.getpeername()
-        peer_ip = ipaddress.ip_address(peer[0])
-        if not peer_ip.is_loopback or int(peer[1]) != int(port):
+        if not _peer_is_expected_loopback(conn, port):
             return False
         conn.request("GET", "/api/status", headers={"Host": host_header})
         response = conn.getresponse()
         response.read(1024)
-        return response.status == 200
+        # 200 or 401 (401 without a token) proves an ASH server is
+        # listening on this port; the probe must not require the token.
+        return response.status in (200, 401)
     except (OSError, http.client.HTTPException, ValueError):
         return False
     finally:

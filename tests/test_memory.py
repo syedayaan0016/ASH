@@ -1,5 +1,6 @@
 """Tests for core.memory profile management."""
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -45,6 +46,16 @@ def test_add_and_list_memory(tmp_path):
     items = cm.list_memories()
     assert len(items) == 1
     assert items[0]["content"] == "likes tea"
+
+
+def test_memory_profile_and_lock_have_private_permissions(tmp_path):
+    prof_file = _setup(tmp_path)
+    cm.PROFILE_FILE = prof_file
+    cm.set_memory_enabled(True)
+    cm.add_memory("likes tea", "general")
+    assert os.stat(prof_file).st_mode & 0o777 == 0o600
+    assert os.stat(prof_file.parent).st_mode & 0o777 == 0o700
+    assert os.stat(prof_file.with_name("profile.json.lock")).st_mode & 0o777 == 0o600
 
 
 def test_delete_memory(tmp_path):

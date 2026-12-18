@@ -2,6 +2,7 @@
 import base64
 import http.client
 import json
+import re
 import threading
 
 import pytest
@@ -34,11 +35,24 @@ def running():
         httpd.server_close()
 
 
+def session_token(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", "/")
+        response = conn.getresponse()
+        body = response.read().decode("utf-8")
+        match = re.search(r'<meta name="ash-token" content="([^"]+)"', body)
+        assert response.status == 200 and match
+        return match.group(1)
+    finally:
+        conn.close()
+
+
 def request(port, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         headers = dict(headers or {})
-        headers.setdefault("X-ASH-Token", server.SESSION_TOKEN)
+        headers.setdefault("X-ASH-Token", session_token(port))
         conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
         return response.status, response.read()
@@ -103,7 +117,8 @@ def test_image_generation_endpoint_mocked(running, monkeypatch):
     data = json.loads(body)
     assert data["path"].startswith("/generated/") or data["path"].endswith(".png")
 
-    status, _ = request(running, "GET", "/generated/" + data["path"].rsplit("/", 1)[-1])
+    assert data["url"].startswith("/generated/") and "?sig=" in data["url"]
+    status, _ = request(running, "GET", data["url"])
     assert status == 200
     assert data["history_saved"] is True
     assert isinstance(data["history_id"], int)
@@ -114,6 +129,18 @@ def test_image_generation_endpoint_mocked(running, monkeypatch):
     assert len(history) == 1
     assert history[0]["prompt"] == "a bat"
     assert history[0]["url"].startswith("/generated/")
+    assert "?sig=" in history[0]["url"]
+    status, _ = request(running, "GET", history[0]["url"])
+    assert status == 200
+
+    # Generated-image signatures expire; a missing or past exp must 401.
+    assert "&exp=" in data["url"]
+    expired = re.sub(r"exp=\d+", "exp=1", data["url"])
+    status, body = request(running, "GET", expired)
+    assert status == 401
+    assert b"expired" in body
+    status, _ = request(running, "GET", data["url"].split("&exp=")[0])
+    assert status == 401
 
 
 def test_image_generation_requires_token_and_confirmation(running):
@@ -128,7 +155,7 @@ def test_image_generation_requires_token_and_confirmation(running):
     status, body = request(running, "POST", "/api/images/generate",
                            body=json.dumps({"prompt": "a bat"}),
                            headers={"Content-Type": "application/json",
-                                    "X-ASH-Token": server.SESSION_TOKEN})
+                                    "X-ASH-Token": session_token(running)})
     assert status == 400
     assert b"confirm" in body
 
@@ -145,6 +172,8 @@ def test_image_history_requires_token_and_confirmed_delete(running, monkeypatch)
 
     monkeypatch.setattr(images.requests, "post", lambda url, **kwargs: Response())
     result = images.generate_image("a private bat", size="1024x1024")
+    _, history_body = request(running, "GET", "/api/images/history")
+    signed_url = json.loads(history_body)["images"][0]["url"]
 
     status, body = request(
         running, "GET", "/api/images/history",
@@ -171,7 +200,7 @@ def test_image_history_requires_token_and_confirmed_delete(running, monkeypatch)
     assert status == 200
     assert json.loads(body)["images"] == []
     status, _ = request(
-        running, "GET", "/generated/" + result["path"].rsplit("/", 1)[-1],
+        running, "GET", signed_url,
     )
     assert status == 404
 

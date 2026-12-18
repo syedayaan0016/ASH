@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- Completion pass: Razorpay checkout now uses an order-scoped capability
+  token (the session token is never embedded in the checkout page; payment
+  verify/cancel/retry accept the capability bound to that order);
+  generated-image URLs carry a 6-hour expiry; Android voice permission
+  grants resume listening without a second tap; pre-paint light-theme
+  restore (no dark flash) with `theme-color`/`color-scheme` sync; banner-
+  proof flex app layout; screen-change focus, More-sheet inert/focus
+  handling, stepper live value with bound disabling, clipboard focus
+  restore, proposal-source loading state, shared memory-actions builder,
+  larger tiny-type/touch-target floors, and a scrollable sub-340px tab bar.
+- Hosting/operator docs: `docs/HOSTING.md` evaluates PocketBase, Oracle
+  Cloud, Cloudflare, Coolify, and Umami against ASH's loopback/local-first
+  constraints; `docs/OPERATOR_SETUP.md` lists the owner-supplied values
+  required before any public deployment.
+- Security fixes from the audit pass: `/pay/razorpay` now requires the session
+  token (via `X-ASH-Token` header or `token` query parameter; the frontend
+  appends it to the checkout URL); constant-time token/signature comparison
+  no longer crashes on non-ASCII input; daemon port probing accepts the
+  expected 401; conversation clear also removes `chat.json.backup`.
+- Code-quality pass: removed a verified dead import, consolidated the
+  duplicated memory delete-confirmation and daemon loopback-peer checks,
+  skipped unchanged workspace-memory re-renders, parallelized the three
+  independent refresh reads (~22% less wait), and stopped status live
+  regions from re-announcing identical text.
+- UI/a11y pass: light-theme overrides for the Smoked-Optical-Glass
+  components, readable user bubbles and gradient button text, bubble text
+  wrapping, themed static-glass fallback, summary/button touch targets,
+  placeholder styling, More-sheet dialog semantics, refresh/personality
+  busy states, removed dead code (`makeWave`, dead `settingsThemeToggle`
+  lookup) and consistent conversation-clear confirm convention.
+- Frontend correctness and accessibility: personality saves no longer wipe custom instructions (added a Custom field); browser TTS uses the configured volume on the first reply; the text-size control now scales the page; memory commands show feedback on the visible Memory screen and accept Enter; async screen loads are guarded against stale responses; checkout links are origin-restricted with `noopener,noreferrer`; added aria labels, a More-panel `aria-controls`, visible disabled states and reduced-motion handling.
+- Local security hardening: per-server session token required on every `/api/*` route (except daemon control), per-route rate limits and a bounded request-thread pool, generic state-error messages, signed generated-image URLs, and owner-only permissions on memory/conversation/image/payment state files.
+- Security audit log: fixed-shape `core/security_audit.py` events (no payloads) for payments, images, conversation/memory changes, proposal decisions, task creation and Razorpay webhook reconciliation, with direct unit tests.
+- Payment authorization: `/api/payments/status` now requires the session token; verify and webhook paths assert the fetched payment's order matches the stored order before crediting.
+- Chat export/delete: authenticated conversation export and confirmed clear endpoints plus UI controls; inline privacy/terms disclosures expanded with retention, egress and explicit non-compliance disclaimer.
+- Provider adapters: Gemini image generation uses the current `x-goog-api-key` header and structured responses; Cloudflare accepts `CLOUDFLARE_WORKERS_AI_API_KEY`, validates the account ID, and parses structured image responses. Generated images are capped at 20 MiB.
 - Hybrid free AI infrastructure: unified provider registry, adapters for
   Cloudflare Workers AI, SambaNova and llama.cpp, capability/quota/cooldown
   aware routing, `Retry-After` handling, local fallback, persistent quota

@@ -38,13 +38,20 @@ def _profile_lock():
     """Serialise profile access across threads and processes on POSIX."""
     path = Path(PROFILE_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
     lock_path = path.with_name(path.name + ".lock")
 
     if fcntl is None:  # pragma: no cover - fallback for platforms without fcntl
         yield
         return
 
-    with lock_path.open("w", encoding="utf-8") as lock_file:
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(lock_path, flags, 0o600)
+    os.fchmod(descriptor, 0o600)
+    with os.fdopen(descriptor, "r+", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
             yield
@@ -139,6 +146,7 @@ def _load_profile_unlocked():
         return empty_profile()
 
     try:
+        os.chmod(PROFILE_FILE, 0o600)
         with PROFILE_FILE.open("r", encoding="utf-8") as file:
             profile = json.load(file)
 
@@ -159,7 +167,10 @@ def _save_profile_unlocked(profile):
     )
 
     try:
-        with temp_file.open("w", encoding="utf-8") as file:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(temp_file, flags, 0o600)
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
             json.dump(
                 profile,
                 file,
@@ -170,6 +181,7 @@ def _save_profile_unlocked(profile):
             os.fsync(file.fileno())
 
         os.replace(temp_file, PROFILE_FILE)
+        os.chmod(PROFILE_FILE, 0o600)
 
     finally:
         if temp_file.exists():

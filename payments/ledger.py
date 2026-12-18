@@ -74,8 +74,12 @@ def _migrate(connection):
 
 def _connect(path=None):
     target = ledger_path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    if target.is_symlink():
+        raise ValueError("Payment ledger path must not be a symlink.")
     connection = sqlite3.connect(str(target), timeout=10)
+    os.chmod(target, 0o600)
     connection.execute("CREATE TABLE IF NOT EXISTS payment_events ("
                        "event_id TEXT PRIMARY KEY, provider TEXT NOT NULL, "
                        "event_type TEXT NOT NULL, amount_minor INTEGER, "

@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -18,13 +19,16 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 import dev
 from automation.approval import decide_proposal, read_proposal, review_proposals
 from automation.task_manager import add_task
 from core import __version__
-from core.assistant import LAST_CONTEXT, chat, handle_memory_command
+from core.assistant import (
+    LAST_CONTEXT, chat, clear_conversation_history, handle_memory_command,
+    load_memory as load_conversation_history,
+)
 from core.memory import list_memories, load_profile
 
 _LEGACY_WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -32,6 +36,7 @@ _REPO_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 WEB_DIR = _REPO_FRONTEND_DIR if _REPO_FRONTEND_DIR.is_dir() else _LEGACY_WEB_DIR
 # Whitelisted static assets: path -> media type. Anything else is not served.
 STATIC_TEXT = {
+    "/js/theme-init.js": "application/javascript; charset=utf-8",
     "/js/api.js": "application/javascript; charset=utf-8",
     "/js/chat.js": "application/javascript; charset=utf-8",
     "/js/app.js": "application/javascript; charset=utf-8",
@@ -48,13 +53,14 @@ STATIC_BYTES = {
     "/assets/logo.svg": "image/svg+xml",
 }
 MAX_BODY = 16_000
-SESSION_TOKEN = secrets.token_urlsafe(24)
 SERVER_CONTROL_HEADER = "X-ASH-Server-Control"
 SERVER_CONTROL_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _IMAGE_CALLS = {}
 _IMAGE_LOCK = threading.Lock()
 IMAGE_RATE_LIMIT = 2
 IMAGE_RATE_WINDOW = 60
+IMAGE_URL_TTL_SECONDS = 6 * 3600
+PAYMENT_ACTION_PATHS = {"/api/payments/verify", "/api/payments/cancel", "/api/payments/retry"}
 # Loopback names only: a rebound DNS name must never reach this server.
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONTENT_SECURITY_POLICY = (
@@ -62,6 +68,13 @@ CONTENT_SECURITY_POLICY = (
     "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
     "worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
+
+
+def constant_time_equal(supplied: str, expected: str) -> bool:
+    """Compare two strings in constant time; non-ASCII input must not raise."""
+    if not isinstance(supplied, str) or not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _hostname(value: str) -> str:
@@ -93,7 +106,7 @@ def checkout_csp(nonce: str) -> str:
     )
 
 
-def checkout_html(order: dict, nonce: str = "") -> str:
+def checkout_html(order: dict, nonce: str = "", pay_token: str = "") -> str:
     """Dedicated page for Razorpay Checkout.
 
     This is the ONLY page allowed to load the provider script; the main
@@ -120,10 +133,16 @@ def checkout_html(order: dict, nonce: str = "") -> str:
 <script nonce="__NONCE__" src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script nonce="__NONCE__">
 const order = __ORDER__;
+const payToken = __PAY_TOKEN__;
 document.getElementById('amount').textContent =
   (order.amount_minor / 100).toFixed(2) + ' ' + order.currency;
 const status = document.getElementById('status');
-function fail(message) { status.innerHTML = message + ' <button type="button" id="retry">Retry</button>'; wireRetry(); }
+function showRetry(message) {
+  const button = document.createElement('button');
+  button.type = 'button'; button.id = 'retry'; button.textContent = 'Retry';
+  status.replaceChildren(document.createTextNode(message + ' '), button);
+}
+function fail(message) { showRetry(message); wireRetry(); }
 function wireRetry() {
   const button = document.getElementById('retry');
   if (!button) return;
@@ -131,7 +150,7 @@ function wireRetry() {
     status.textContent = 'Preparing a new order…';
     try {
       const res = await fetch('/api/payments/retry', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-ASH-Token': payToken},
         body: JSON.stringify({order_id: order.order_id})
       });
       const data = await res.json();
@@ -155,11 +174,11 @@ else {
         status.textContent = 'Checkout closed. Cancelling the order…';
         try {
           await fetch('/api/payments/cancel', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
+            method: 'POST', headers: {'Content-Type': 'application/json', 'X-ASH-Token': payToken},
             body: JSON.stringify({order_id: order.order_id})
           });
         } catch (error) { /* The order stays attemptable; retry is still possible. */ }
-        status.innerHTML = 'Checkout closed. <button type="button" id="retry">Retry payment</button>';
+        showRetry('Checkout closed.');
         wireRetry();
       }
     },
@@ -167,7 +186,7 @@ else {
       status.textContent = 'Verifying payment…';
       try {
         const res = await fetch('/api/payments/verify', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
+          method: 'POST', headers: {'Content-Type': 'application/json', 'X-ASH-Token': payToken},
           body: JSON.stringify({
             order_id: order.order_id,
             razorpay_payment_id: response.razorpay_payment_id,
@@ -175,9 +194,8 @@ else {
           })
         });
         const data = await res.json();
-        status.textContent = res.ok ? 'Payment verified. Thank you!'
-                                    : ((data.error || 'Verification failed.') + ' <button type="button" id="retry">Retry</button>');
-        if (!res.ok) wireRetry();
+        if (res.ok) status.textContent = 'Payment verified. Thank you!';
+        else { showRetry(data.error || 'Verification failed.'); wireRetry(); }
       } catch (error) { fail('Verification unavailable.'); }
     }
   });
@@ -185,7 +203,9 @@ else {
   document.getElementById('pay').click();
 }
 </script></body></html>
-""".replace("__ORDER__", safe).replace("__NONCE__", nonce)
+""".replace("__ORDER__", safe).replace("__NONCE__", nonce).replace(
+    "__PAY_TOKEN__", json.dumps(pay_token)
+)
 
 
 def index_html() -> str:
@@ -216,7 +236,7 @@ def status_payload() -> dict:
         "provider_status": dev.provider_status(),
         "counts": counts,
         "divergences": divergences,
-        "state_error": state_error,
+        "state_error": "Local runtime state is unavailable." if state_error else None,
     }
 
 
@@ -236,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
@@ -266,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         expected = getattr(self.server, "ash_control_token", None)
         supplied = self.headers.get(SERVER_CONTROL_HEADER, "")
         if (not expected or not SERVER_CONTROL_TOKEN_RE.fullmatch(supplied)
-                or not hmac.compare_digest(supplied, expected)):
+                or not constant_time_equal(supplied, expected)):
             return False
         try:
             peer = ipaddress.ip_address(self.client_address[0])
@@ -303,12 +325,87 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, payload: dict):
         self._send(code, json.dumps(payload), "application/json; charset=utf-8")
 
+    def _session_authorized(self) -> bool:
+        expected = getattr(self.server, "ash_session_token", "")
+        supplied = self.headers.get("X-ASH-Token", "")
+        return bool(expected and constant_time_equal(supplied, expected))
+
+    def _pay_capability(self, order_id) -> str:
+        """Order-scoped checkout capability; never reveals the session token."""
+        if not isinstance(order_id, str) or not order_id:
+            return ""
+        return hmac.new(
+            self.server.ash_session_token.encode("utf-8"),
+            f"pay:{order_id}".encode("utf-8"), hashlib.sha256,
+        ).hexdigest()
+
+    def _pay_url(self, url, order_id) -> str:
+        if not isinstance(url, str) or not url.startswith("/") or "token=" in url:
+            return url
+        capability = self._pay_capability(order_id)
+        if not capability:
+            return url
+        separator = "&" if "?" in url else "?"
+        return f"{url}{separator}token={capability}"
+
+    def _payment_action_authorized(self, order_id) -> bool:
+        if self._session_authorized():
+            return True
+        supplied = self.headers.get("X-ASH-Token", "")
+        capability = self._pay_capability(order_id)
+        return bool(capability and constant_time_equal(supplied, capability))
+
+    def _generated_url(self, filename: str) -> str:
+        expires = int(time.time()) + IMAGE_URL_TTL_SECONDS
+        signature = hmac.new(
+            self.server.ash_session_token.encode("utf-8"),
+            f"{filename}:{expires}".encode("utf-8"), hashlib.sha256,
+        ).hexdigest()
+        return f"/generated/{quote(filename, safe='')}?sig={signature}&exp={expires}"
+
+    def _take_api_limit(self, path: str) -> bool:
+        limits = {
+            "/api/chat": (12, 60),
+            "/api/images/generate": (IMAGE_RATE_LIMIT, IMAGE_RATE_WINDOW),
+            "/api/payments/order": (5, 60),
+            "/api/payments/retry": (5, 60),
+            "/api/tasks": (30, 60),
+            "/api/memory": (30, 60),
+        }
+        limit, window = limits.get(path, (180, 60))
+        now = time.monotonic()
+        peer = self.client_address[0] if self.client_address else "unknown"
+        with self.server.ash_rate_lock:
+            key = (peer, path)
+            recent = [stamp for stamp in self.server.ash_rate_calls.get(key, ())
+                      if now - stamp < window]
+            if len(recent) >= limit:
+                self.server.ash_rate_calls[key] = recent
+                return False
+            recent.append(now)
+            self.server.ash_rate_calls[key] = recent
+            if len(self.server.ash_rate_calls) > 512:
+                self.server.ash_rate_calls = {
+                    entry: kept for entry, stamps in self.server.ash_rate_calls.items()
+                    if (kept := [stamp for stamp in stamps if now - stamp < 60])
+                }
+        return True
+
+    def _audit(self, event: str, outcome: str = "success") -> None:
+        try:
+            from core.security_audit import record_security_event
+            record_security_event(event, outcome)
+        except (OSError, ValueError):
+            logging.getLogger("ash.security").error(
+                "Could not persist security event: %s", event
+            )
+
     def _collection(self, key: str, loader, empty):
         """Answer with live backend data, or an empty list plus a warning."""
         try:
             self._json(200, {key: loader()})
-        except (OSError, ValueError) as error:
-            self._json(200, {key: empty, "warning": str(error)})
+        except (OSError, ValueError):
+            self._json(200, {key: empty, "warning": "Local state is unavailable."})
 
     def _read_json(self):
         try:
@@ -327,13 +424,20 @@ class Handler(BaseHTTPRequestHandler):
         if self._reject_cross_site():
             return
         path = urlparse(self.path).path
+        if path.startswith("/api/") and path != "/api/server/health":
+            if not self._session_authorized():
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
+            if not self._take_api_limit(path):
+                self._json(429, {"error": "Request rate limit reached; try again shortly."})
+                return
         if path in ("/", "/index.html"):
             try:
                 html = index_html()
             except OSError:
                 self._json(503, {"error": "Frontend shell is unavailable."})
                 return
-            self._send(200, html.replace("__ASH_TOKEN__", SESSION_TOKEN),
+            self._send(200, html.replace("__ASH_TOKEN__", self.server.ash_session_token),
                        "text/html; charset=utf-8")
         elif path in STATIC_TEXT or path == "/manifest.webmanifest":
             # /manifest.webmanifest stays a read-only alias for older installs.
@@ -384,7 +488,6 @@ class Handler(BaseHTTPRequestHandler):
             from core.personality import public_profile
             self._json(200, public_profile())
         elif path == "/api/about":
-            from core.memory import PROFILE_FILE as _memory_file
             self._json(200, {
                 "name": "ASH",
                 "version": __version__,
@@ -403,9 +506,6 @@ class Handler(BaseHTTPRequestHandler):
                 ],
             })
         elif path == "/api/memory/export":
-            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
-                self._json(401, {"error": "Missing or invalid session token."})
-                return
             from core.memory import export_profile
             try:
                 payload = export_profile()
@@ -425,13 +525,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         elif path == "/api/images/history":
-            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
-                self._json(401, {"error": "Missing or invalid session token."})
-                return
             from providers.image_history import ImageHistoryError, list_images
             try:
                 raw_limit = parse_qs(urlsplit(self.path).query).get("limit", ["50"])[0]
-                self._json(200, {"images": list_images(limit=raw_limit)})
+                images = list_images(limit=raw_limit)
+                for item in images:
+                    item["url"] = self._generated_url(item["filename"])
+                self._json(200, {"images": images})
             except ValueError as error:
                 self._json(400, {"error": str(error)[:200]})
             except (ImageHistoryError, OSError):
@@ -440,6 +540,22 @@ class Handler(BaseHTTPRequestHandler):
             name = path.rsplit("/", 1)[-1]
             if not name or "/" in name or ".." in name or not name.endswith((".png", ".jpg", ".jpeg")):
                 self._json(400, {"error": "invalid image name"})
+                return
+            query = parse_qs(urlsplit(self.path).query)
+            supplied = query.get("sig", [""])[0]
+            expires_raw = query.get("exp", [""])[0]
+            if not expires_raw.isascii() or not expires_raw.isdigit():
+                self._json(401, {"error": "Missing or invalid image access token."})
+                return
+            if int(expires_raw) < int(time.time()):
+                self._json(401, {"error": "Image access token expired; reload image history."})
+                return
+            expected = hmac.new(
+                self.server.ash_session_token.encode("utf-8"),
+                f"{name}:{expires_raw}".encode("utf-8"), hashlib.sha256,
+            ).hexdigest()
+            if not constant_time_equal(supplied, expected):
+                self._json(401, {"error": "Missing or invalid image access token."})
                 return
             from providers.images import OUTPUT_DIR
             target = (OUTPUT_DIR / name).resolve()
@@ -471,8 +587,16 @@ class Handler(BaseHTTPRequestHandler):
                     "events": events,
                 })
         elif path == "/pay/razorpay":
-            from payments.orders import get_order
+            supplied = (
+                parse_qs(urlsplit(self.path).query).get("token", [""])[0]
+                or self.headers.get("X-ASH-Token", "")
+            )
             order_id = parse_qs(urlsplit(self.path).query).get("order", [""])[0]
+            if not (constant_time_equal(supplied, self.server.ash_session_token)
+                    or constant_time_equal(supplied, self._pay_capability(order_id))):
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
+            from payments.orders import get_order
             order = get_order(order_id) if order_id else None
             if order is None:
                 self._json(404, {"error": "unknown payment order"})
@@ -488,14 +612,17 @@ class Handler(BaseHTTPRequestHandler):
                     "key_id": key_id,
                 }
                 nonce = secrets.token_urlsafe(16)
-                self._send(200, checkout_html(checkout, nonce),
+                self._send(200, checkout_html(
+                    checkout, nonce, self._pay_capability(order["order_id"])),
                            "text/html; charset=utf-8", csp=checkout_csp(nonce))
         elif path == "/api/trace":
             self._json(200, dict(LAST_CONTEXT))
+        elif path == "/api/conversation/export":
+            try:
+                self._json(200, {"messages": load_conversation_history()})
+            except OSError:
+                self._json(503, {"error": "Conversation export unavailable."})
         elif path == "/api/memory":
-            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
-                self._json(401, {"error": "Missing or invalid session token."})
-                return
             try:
                 self._json(200, {
                     "items": list_memories(),
@@ -518,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 content = read_proposal(file)
                 content["review_token"] = hashlib.sha256(
-                    (SESSION_TOKEN + content["file"]).encode()
+                    (self.server.ash_session_token + content["file"]).encode()
                 ).hexdigest()[:32]
                 self._json(200, content)
             except ValueError as error:
@@ -565,13 +692,22 @@ class Handler(BaseHTTPRequestHandler):
                 ).start()
             return
 
-        if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
+        if path not in PAYMENT_ACTION_PATHS and not self._session_authorized():
             self._json(401, {"error": "Missing or invalid session token."})
+            return
+        if not self._take_api_limit(path):
+            self._json(429, {"error": "Request rate limit reached; try again shortly."})
             return
         payload = self._read_json()
         if payload is None:
             self._json(400, {"reply": "Invalid request."})
             return
+        if path in PAYMENT_ACTION_PATHS:
+            order_id_value = payload.get("order_id")
+            if not self._payment_action_authorized(
+                    order_id_value if isinstance(order_id_value, str) else ""):
+                self._json(401, {"error": "Missing or invalid session token."})
+                return
 
         if path == "/api/payments/order":
             from payments.gateway import PaymentError, create_checkout, payment_config
@@ -590,10 +726,11 @@ class Handler(BaseHTTPRequestHandler):
                     session["amount_minor"], session["currency"],
                     receipt=session["receipt"],
                 )
+                self._audit("payment.order_created")
                 self._json(200, {
                     "provider": "razorpay",
                     "order_id": session["order_id"],
-                    "url": session["url"],
+                    "url": self._pay_url(session["url"], session["order_id"]),
                     "amount_minor": session["amount_minor"],
                     "currency": session["currency"],
                     "live": session["live"],
@@ -633,6 +770,9 @@ class Handler(BaseHTTPRequestHandler):
                 except PaymentError:
                     self._json(503, {"error": "Payment status unavailable; retry."})
                     return
+                if payment.get("order_id") != order["order_id"]:
+                    self._json(400, {"error": "Payment does not match the order."})
+                    return
                 if not reconcile_payment(payment):
                     self._json(400, {"error": "Payment is not captured."})
                     return
@@ -650,6 +790,7 @@ class Handler(BaseHTTPRequestHandler):
                     amount_minor=updated["amount_minor"], currency=updated["currency"],
                     status="paid", order_id=updated["order_id"], payment_id=payment_id,
                 )
+                self._audit("payment.verified")
                 self._json(200, {
                     "status": "paid", "order_id": updated["order_id"],
                     "payment_id": payment_id,
@@ -689,25 +830,23 @@ class Handler(BaseHTTPRequestHandler):
             if not deleted:
                 self._json(404, {"error": "Image history entry was not found."})
                 return
+            self._audit("image.deleted")
             self._json(200, {"deleted": True})
             return
 
         if path == "/api/images/generate":
             from providers.images import ImageError, generate_image
-            if self.headers.get("X-ASH-Token", "") != SESSION_TOKEN:
-                self._json(401, {"error": "Missing or invalid session token."})
-                return
             now = time.monotonic()
             with _IMAGE_LOCK:
                 recent = [
-                    stamp for stamp in _IMAGE_CALLS.get(SESSION_TOKEN, [])
+                    stamp for stamp in _IMAGE_CALLS.get(self.server.ash_session_token, [])
                     if now - stamp < IMAGE_RATE_WINDOW
                 ]
                 if len(recent) >= IMAGE_RATE_LIMIT:
                     self._json(429, {"error": "Image rate limit reached; try again shortly."})
                     return
                 recent.append(now)
-                _IMAGE_CALLS[SESSION_TOKEN] = recent
+                _IMAGE_CALLS[self.server.ash_session_token] = recent
             if payload.get("confirm") is not True:
                 self._json(400, {
                     "error": "Explicit image-generation confirmation is required."
@@ -721,6 +860,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ImageError, ValueError) as error:
                 self._json(400, {"error": str(error)[:300]})
                 return
+            filename = Path(result.get("path", "")).name
+            result["url"] = self._generated_url(filename)
+            self._audit("image.generated")
             self._json(200, result)
             return
 
@@ -737,6 +879,7 @@ class Handler(BaseHTTPRequestHandler):
             except (PaymentError, ValueError) as error:
                 self._json(400, {"error": str(error)[:300]})
                 return
+            self._audit("payment.order_cancelled")
             self._json(200, {"status": updated["status"], "order_id": updated["order_id"]})
             return
 
@@ -764,9 +907,10 @@ class Handler(BaseHTTPRequestHandler):
             except (PaymentError, ValueError) as error:
                 self._json(400, {"error": str(error)[:300]})
                 return
+            self._audit("payment.order_retried")
             self._json(200, {
                 "order_id": session["order_id"],
-                "url": session["url"],
+                "url": self._pay_url(session["url"], session["order_id"]),
                 "amount_minor": session["amount_minor"],
                 "currency": session["currency"],
             })
@@ -785,6 +929,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"reply": reply})
             return
 
+        if path == "/api/conversation/clear":
+            if payload.get("confirm") is not True:
+                self._json(400, {"error": "Explicit conversation deletion confirmation is required."})
+                return
+            try:
+                clear_conversation_history()
+            except OSError:
+                self._json(503, {"error": "Conversation history could not be cleared."})
+                return
+            self._audit("conversation.cleared")
+            self._json(200, {"cleared": True})
+            return
+
         if path == "/api/memory":
             command = payload.get("command")
             if not isinstance(command, str) or not command.strip():
@@ -800,6 +957,10 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 reply = "Memory is unavailable right now."
                 items = []
+            if command.split(maxsplit=1)[0].lower() in {
+                "delete", "update", "promote", "off", "on", "add", "import",
+            }:
+                self._audit("memory.command")
             self._json(200, {"reply": reply, "items": items})
             return
 
@@ -808,10 +969,10 @@ class Handler(BaseHTTPRequestHandler):
             decision = payload.get("decision")
             review_token = payload.get("review_token")
             expected = hashlib.sha256(
-                (SESSION_TOKEN + str(file)).encode()
+                (self.server.ash_session_token + str(file)).encode()
             ).hexdigest()[:32]
             if (not isinstance(file, str) or decision not in {"approved", "rejected"}
-                    or not hmac.compare_digest(str(review_token or ""), expected)):
+                    or not constant_time_equal(str(review_token or ""), expected)):
                 self._json(400, {"error": "file, decision and a matching review_token are required"})
                 return
             try:
@@ -822,6 +983,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._json(503, {"error": "Proposal update unavailable."})
                 return
+            self._audit("proposal.decision")
             self._json(200, {"decision": record})
             return
 
@@ -841,6 +1003,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._json(503, {"error": "Task storage unavailable."})
                 return
+            self._audit("task.created")
             self._json(201, {"task": task})
             return
 
@@ -848,6 +1011,43 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Bound request threads so bursts cannot create unbounded workers."""
+    request_queue_size = 16
+    daemon_threads = True
+
+    def __init__(self, address, handler):
+        self._request_slots = threading.BoundedSemaphore(32)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
+
+
+class _IPv6BoundedThreadingHTTPServer(_BoundedThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
@@ -865,10 +1065,16 @@ def create_server(host: str = "127.0.0.1", port: int = 0, *,
         raise ValueError("Invalid daemon instance id.")
     if control_token and not SERVER_CONTROL_TOKEN_RE.fullmatch(control_token):
         raise ValueError("Invalid daemon control token.")
-    server_type = _IPv6ThreadingHTTPServer if host == "::1" else ThreadingHTTPServer
+    server_type = (
+        _IPv6BoundedThreadingHTTPServer if host == "::1"
+        else _BoundedThreadingHTTPServer
+    )
     server = server_type((host, port), Handler)
     server.ash_instance_id = instance_id
     server.ash_control_token = control_token
+    server.ash_session_token = secrets.token_urlsafe(32)
+    server.ash_rate_lock = threading.Lock()
+    server.ash_rate_calls = {}
     server.ash_shutdown_lock = threading.Lock()
     server.ash_shutdown_scheduled = False
     server.ash_state = "running"

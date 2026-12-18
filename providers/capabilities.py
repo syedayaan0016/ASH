@@ -31,7 +31,8 @@ CAPABILITIES = {
         "model_env": "",
         "limitations": (
             "FLUX.1-schnell on Cloudflare's free daily Neuron allowance; "
-            "prompts are sent to Cloudflare. Requires Account ID + API token."
+            "prompts are sent to Cloudflare. Requires Account ID + API token "
+            "(CLOUDFLARE_API_TOKEN or CLOUDFLARE_WORKERS_AI_API_KEY)."
         ),
     },
     "pollinations": {

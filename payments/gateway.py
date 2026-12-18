@@ -201,7 +201,7 @@ def verify_webhook(provider, payload, headers, now=None):
         expected = hmac.new(
             secret.encode(), f"{timestamp}.".encode() + payload, hashlib.sha256,
         ).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     if provider == "razorpay":
         secret = _env("RAZORPAY_WEBHOOK_SECRET")
@@ -211,7 +211,7 @@ def verify_webhook(provider, payload, headers, now=None):
         if not signature:
             return False
         expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             return False
         # Razorpay does not put a timestamp in the signature header, but its
         # payload carries `created_at`. Bound replay exposure to 5 minutes.
@@ -229,6 +229,6 @@ def verify_webhook(provider, payload, headers, now=None):
         secret = _env("ASH_MOCK_WEBHOOK_SECRET", "mock-secret")
         signature = _header(headers, "X-Mock-Signature")
         expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     raise PaymentError(f"Unknown payment provider: {provider}")
