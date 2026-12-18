@@ -1,4 +1,6 @@
 import os
+import threading
+from pathlib import Path
 
 try:
     from core.conversation import extract_topic_keywords, extract_decisions
@@ -7,6 +9,68 @@ except Exception:  # noqa: BLE001
         return []
     def extract_decisions(messages, limit=3):
         return []
+
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_STATS = {"hits": 0, "misses": 0}
+
+
+def file_cache_stats():
+    """Return a snapshot of mtime-cache hits and misses across core loaders."""
+    with _CACHE_LOCK:
+        return dict(_CACHE_STATS)
+
+
+def reset_file_cache_stats():
+    """Reset mtime-cache telemetry counters (primarily for tests/benchmarks)."""
+    with _CACHE_LOCK:
+        _CACHE_STATS["hits"] = 0
+        _CACHE_STATS["misses"] = 0
+
+
+class MtimeFileCache:
+    """Thread-safe mtime/size-keyed cache for small read-mostly config/state files."""
+
+    def __init__(self, max_entries=64):
+        self._max_entries = max(8, int(max_entries))
+        self._lock = threading.Lock()
+        self._entries = {}
+
+    @staticmethod
+    def _stamp(path: Path):
+        resolved = str(path.resolve())
+        try:
+            st = path.stat()
+            return resolved, (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return resolved, None
+
+    def get_or_load(self, path, loader):
+        target = Path(path)
+        resolved, stamp = self._stamp(target)
+        if stamp is not None:
+            with self._lock:
+                cached = self._entries.get(resolved)
+                if cached is not None and cached[0] == stamp:
+                    with _CACHE_LOCK:
+                        _CACHE_STATS["hits"] += 1
+                    return cached[1]
+        with _CACHE_LOCK:
+            _CACHE_STATS["misses"] += 1
+        value = loader()
+        if stamp is not None:
+            with self._lock:
+                if len(self._entries) >= self._max_entries and resolved not in self._entries:
+                    self._entries.pop(next(iter(self._entries)))
+                self._entries[resolved] = (stamp, value)
+        return value
+
+    def invalidate(self, path=None):
+        with self._lock:
+            if path is None:
+                self._entries.clear()
+            else:
+                self._entries.pop(str(Path(path).resolve()), None)
 
 # Static registry of features already implemented in ASH. Updated per milestone.
 IMPLEMENTED_FEATURES = frozenset({
@@ -53,75 +117,21 @@ def build_dynamic_context(messages, question):
 
 
 def conversation_context_instruction():
-    return """
-CONVERSATIONAL INTELLIGENCE:
-
-Treat every conversation as an ongoing interaction.
-Understand meaning, not just individual messages.
-
-1. CONTEXT AWARENESS
-- Consider recent conversation history before answering.
-- Resolve references like it, that, this, they and them.
-- Understand short replies as continuations when context supports it.
-- Keep track of the current topic and ongoing tasks.
-- Do not confuse old topics with the current discussion.
-
-2. INTENT UNDERSTANDING
-Identify the user's communication intent naturally:
-- Statement: acknowledge and respond appropriately.
-- Question: answer what was actually asked.
-- Request: help accomplish the requested task.
-- Follow-up: continue using relevant context.
-- Correction: update your understanding.
-- Ambiguous message: ask for clarification when necessary.
-
-Do not announce these classifications to the user.
-
-3. RESPONSE RELEVANCE
-- Respond directly to the latest message.
-- Do not turn ordinary statements into tutorials.
-- Do not provide generic advice when specific context exists.
-- Do not repeat information unnecessarily.
-- Keep responses proportionate to the request.
-- Do not introduce unrelated suggestions.
-
-4. CONTEXTUAL REASONING
-- Connect related messages across the conversation.
-- Distinguish user decisions from assistant suggestions.
-- Remember what has already been implemented or discussed.
-- Never recommend implementing something that already exists
-  without explaining why it needs improvement.
-
-5. UNCERTAINTY
-- Use context to interpret incomplete messages.
-- Never invent missing facts or intentions.
-- Do not treat assumptions as confirmed information.
-- Ask concise questions when multiple interpretations remain.
-
-6. CONVERSATIONAL NATURALNESS
-- Sound natural rather than robotic.
-- Avoid unnecessary introductions.
-- Adapt response length to the user's needs.
-- Maintain continuity without repeating the entire history.
-"""
+    return (
+        "CONVERSATIONAL INTELLIGENCE:\n"
+        "- Track recent history, active topic, and short follow-ups (it/that/this/they).\n"
+        "- Infer intent silently (statement, question, request, follow-up, correction); ask concisely if ambiguous.\n"
+        "- Reply directly and proportionately; skip generic advice or tutorials when specific context exists.\n"
+        "- Distinguish user decisions from suggestions; never invent facts or re-propose already-implemented features without a reason.\n"
+        "- Sound natural without repeating history or filler."
+    )
 
 
 def voice_context_instruction():
-    return """
-VOICE INPUT UNDERSTANDING:
-
-The user's latest message comes from speech recognition.
-It may contain missing words, incomplete sentences,
-or speech-recognition mistakes.
-
-1. Use recent conversation history to understand intent.
-2. Correct obvious recognition mistakes only when meaning
-   is strongly supported by context.
-3. Never silently invent missing information.
-4. Never claim an uncertain transcript is exact.
-5. Ask briefly when multiple interpretations are possible.
-6. Preserve the user's intended language and meaning.
-7. Do not unnecessarily mention speech recognition.
-
-The original user transcript must remain unchanged.
-"""
+    return (
+        "VOICE INPUT UNDERSTANDING:\n"
+        "- Input comes from speech recognition and may drop words or mishear terms.\n"
+        "- Use recent context to resolve intent; fix obvious ASR errors only when strongly supported.\n"
+        "- Never invent missing facts, claim an uncertain transcript is exact, or mention ASR unnecessarily.\n"
+        "- Ask briefly if ambiguous; preserve user language and original transcript."
+    )

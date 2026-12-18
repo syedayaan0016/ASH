@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import re
@@ -7,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
+from core.context import MtimeFileCache
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX platforms
@@ -15,6 +18,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 PROFILE_FILE = _PROJECT_ROOT / "memory" / "profile.json"
+_PROFILE_CACHE = MtimeFileCache(max_entries=16)
 
 ALLOWED_CATEGORIES = {
     "general",
@@ -182,6 +186,7 @@ def _save_profile_unlocked(profile):
 
         os.replace(temp_file, PROFILE_FILE)
         os.chmod(PROFILE_FILE, 0o600)
+        _PROFILE_CACHE.invalidate(PROFILE_FILE)
 
     finally:
         if temp_file.exists():
@@ -189,8 +194,11 @@ def _save_profile_unlocked(profile):
 
 
 def load_profile():
-    with _profile_lock():
-        return _load_profile_unlocked()
+    def _read():
+        with _profile_lock():
+            return _load_profile_unlocked()
+
+    return copy.deepcopy(_PROFILE_CACHE.get_or_load(PROFILE_FILE, _read))
 
 
 def save_profile(profile):

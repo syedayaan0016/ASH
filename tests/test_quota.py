@@ -90,3 +90,39 @@ def test_spend_limit_only_for_its_provider(monkeypatch, tmp_path):
     limits = {"groq": {"requests_per_day": 100}, "gemini": {"requests_per_day": 100}}
     assert manager.remaining("groq", limits) == 2
     assert manager.remaining("gemini", limits) == 100
+
+
+def test_cached_input_tokens_tracked(tmp_path):
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    manager.record_request("gemini", input_tokens=100, output_tokens=20,
+                           cached_input_tokens=60)
+    entry = manager.usage("gemini")
+    assert entry["cached_input_tokens"] == 60
+    assert entry["daily_cached_input_tokens"] == 60
+    manager.record_request("gemini", cached_input_tokens=5)
+    assert manager.usage("gemini")["cached_input_tokens"] == 65
+
+
+def test_snapshot_cache_sees_external_writes(tmp_path):
+    path = tmp_path / "quota.json"
+    manager = quota.QuotaManager(path=path)
+    manager.record_request("groq")
+    assert manager.usage("groq")["requests"] == 1
+    # Another process writes to the same store: the next read must not be stale.
+    other = quota.QuotaManager(path=path)
+    other.record_request("groq")
+    other.record_request("groq")
+    assert manager.usage("groq")["requests"] == 3
+
+
+def test_entry_helpers_for_router(tmp_path):
+    manager = quota.QuotaManager(path=tmp_path / "quota.json")
+    assert manager.cooldown_remaining_from_entry({"cooldown_until": 0}) == 0
+    assert manager.cooldown_remaining_from_entry(None) == 0
+    future = __import__("time").time() + 60
+    assert manager.cooldown_remaining_from_entry({"cooldown_until": future}) > 0
+    limits = {"groq": {"requests_per_day": 1}}
+    assert manager.is_exhausted_from_entry(
+        "groq", {"daily_requests": 1}, limits) is True
+    assert manager.is_exhausted_from_entry(
+        "groq", {"daily_requests": 0}, limits) is False

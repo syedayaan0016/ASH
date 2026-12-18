@@ -9,8 +9,11 @@ import json
 import os
 from pathlib import Path
 
+from core.context import MtimeFileCache
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FILE = PROJECT_ROOT / "config" / "personality.json"
+_PERSONALITY_CACHE = MtimeFileCache(max_entries=16)
 
 MODES = ("casual", "professional", "direct", "custom")
 DEFAULTS = {
@@ -68,14 +71,18 @@ def validate(data):
 
 def load_personality(path=None):
     target = personality_path(path)
-    try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return dict(DEFAULTS)
-    try:
-        return validate(raw)
-    except ValueError:
-        return dict(DEFAULTS)
+
+    def _read():
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return dict(DEFAULTS)
+        try:
+            return validate(raw)
+        except ValueError:
+            return dict(DEFAULTS)
+
+    return dict(_PERSONALITY_CACHE.get_or_load(target, _read))
 
 
 def save_personality(data, path=None):
@@ -87,6 +94,7 @@ def save_personality(data, path=None):
         json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     os.replace(temporary, target)
+    _PERSONALITY_CACHE.invalidate(target)
     return profile
 
 

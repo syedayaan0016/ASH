@@ -15,7 +15,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.context import MtimeFileCache
+
 REGISTRY_PATH = Path(__file__).resolve().parent / "definitions.json"
+_REGISTRY_CACHE = MtimeFileCache(max_entries=8)
 
 HARNESSES = ("ash", "opencode", "codex", "antigem")
 CONTEXT_KEYS = frozenset({
@@ -152,13 +155,19 @@ class AgentRegistry:
     @classmethod
     def load(cls, path=REGISTRY_PATH):
         path = Path(path)
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise RegistryError(f"cannot load workforce registry: {error}") from error
-        if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("agents"), list):
-            raise RegistryError("registry must be an object with schema 1 and an agents list")
-        return cls(AgentSpec.from_dict(item) for item in data["agents"])
+
+        def _read():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise RegistryError(f"cannot load workforce registry: {error}") from error
+            if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("agents"), list):
+                raise RegistryError("registry must be an object with schema 1 and an agents list")
+            return cls(AgentSpec.from_dict(item) for item in data["agents"])
+
+        if cls is AgentRegistry:
+            return _REGISTRY_CACHE.get_or_load(path, _read)
+        return _read()
 
     def validate(self):
         if not self._specs:

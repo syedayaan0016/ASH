@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+from core.context import MtimeFileCache
 from providers.registry import clamp_cooldown
 
 try:  # pragma: no cover - platform dependent
@@ -44,6 +45,7 @@ _LOCKS_GUARD = threading.Lock()
 _STORE_ERRORS = {}
 _LAST_STORE_ERRORS = {}
 _LOGGED_STORE_ERRORS = set()
+_QUOTA_READ_CACHE = MtimeFileCache(max_entries=16)
 
 
 class QuotaStoreError(RuntimeError):
@@ -117,9 +119,11 @@ def new_entry(day=None):
         "requests": 0,
         "input_tokens": 0,
         "output_tokens": 0,
+        "cached_input_tokens": 0,
         "daily_requests": 0,
         "daily_input_tokens": 0,
         "daily_output_tokens": 0,
+        "daily_cached_input_tokens": 0,
         "rate_limit_responses": 0,
         "errors": 0,
         "last_success": None,
@@ -133,6 +137,7 @@ def _reset_daily(entry, day):
     entry["daily_requests"] = 0
     entry["daily_input_tokens"] = 0
     entry["daily_output_tokens"] = 0
+    entry["daily_cached_input_tokens"] = 0
 
 
 class QuotaManager:
@@ -167,8 +172,10 @@ class QuotaManager:
                 clean = new_entry(day=entry.get("day") or today)
                 for key in (
                     "requests", "input_tokens", "output_tokens",
-                    "daily_requests", "daily_input_tokens",
-                    "daily_output_tokens", "rate_limit_responses", "errors",
+                    "cached_input_tokens", "daily_requests",
+                    "daily_input_tokens", "daily_output_tokens",
+                    "daily_cached_input_tokens", "rate_limit_responses",
+                    "errors",
                 ):
                     try:
                         clean[key] = max(0, int(entry.get(key, 0)))
@@ -228,6 +235,7 @@ class QuotaManager:
             os.replace(tmp, self.path)
             self.store_error = None
             _mark_store_error(self.path, None)
+            _QUOTA_READ_CACHE.invalidate(self.path)
         except OSError as error:
             self.store_error = "io"
             _mark_store_error(self.path, "io")
@@ -281,7 +289,7 @@ class QuotaManager:
 
     # ---- recording ---------------------------------------------------
     def record_request(self, provider_id, input_tokens=None, output_tokens=None,
-                       status="success"):
+                       status="success", cached_input_tokens=None):
         if status not in {"success", "rate_limit", "error"}:
             raise ValueError(f"unknown request status: {status}")
 
@@ -297,6 +305,10 @@ class QuotaManager:
                 value = max(0, int(output_tokens))
                 entry["output_tokens"] += value
                 entry["daily_output_tokens"] += value
+            if cached_input_tokens is not None:
+                value = max(0, int(cached_input_tokens))
+                entry["cached_input_tokens"] += value
+                entry["daily_cached_input_tokens"] += value
             if status == "rate_limit":
                 entry["rate_limit_responses"] += 1
                 entry["last_error"] = "rate_limit"
@@ -329,18 +341,74 @@ class QuotaManager:
         return self._mutate(mutate)
 
     # ---- queries ------------------------------------------------------
+    def _read_snapshot_data(self):
+        """Read quota data with mtime+inode caching for read-only lookups."""
+        today = _today()
+        if not self.path.exists():
+            with self._lock, self._file_lock():
+                self._data = self._read()
+                return self._data
+        try:
+            st = self.path.stat()
+            stamp = (st.st_mtime_ns, st.st_size, getattr(st, "st_ino", 0), today)
+        except OSError:
+            stamp = None
+        if stamp is not None:
+            resolved = str(self.path.resolve())
+            with _QUOTA_READ_CACHE._lock:
+                cached = _QUOTA_READ_CACHE._entries.get(resolved)
+                if cached is not None and cached[0] == stamp:
+                    from core.context import _CACHE_LOCK, _CACHE_STATS
+                    with _CACHE_LOCK:
+                        _CACHE_STATS["hits"] += 1
+                    self.store_error = None
+                    return cached[1]
+        with self._lock, self._file_lock():
+            self._data = self._read()
+            if stamp is not None and self.store_error is None:
+                resolved = str(self.path.resolve())
+                from core.context import _CACHE_LOCK, _CACHE_STATS
+                with _CACHE_LOCK:
+                    _CACHE_STATS["misses"] += 1
+                with _QUOTA_READ_CACHE._lock:
+                    _QUOTA_READ_CACHE._entries[resolved] = (stamp, self._data)
+            return self._data
+
     def usage(self, provider_id):
         """Return a copy of the tracked usage entry for a provider."""
-        with self._lock, self._file_lock():
-            self._data = self._read()
-            return dict(self._entry(self._data, provider_id))
+        data = self._read_snapshot_data()
+        return dict(self._entry(data, provider_id))
 
     def snapshot(self):
-        with self._lock, self._file_lock():
-            self._data = self._read()
-            return {"day": _today(), "providers": {
-                pid: dict(entry) for pid, entry in self._data["providers"].items()
-            }}
+        data = self._read_snapshot_data()
+        return {"day": _today(), "providers": {
+            pid: dict(entry) for pid, entry in data["providers"].items()
+        }}
+
+    def cooldown_remaining_from_entry(self, entry):
+        if not isinstance(entry, dict):
+            return 0
+        remaining = float(entry.get("cooldown_until", 0.0)) - time.time()
+        if remaining > 0:
+            return max(1, int(remaining))
+        return 0
+
+    def is_exhausted_from_entry(self, provider_id, entry, limits=None):
+        configured = dict(self._limits_for(provider_id, limits) or {})
+        configured.update(self._spend_limits(provider_id))
+        if not configured:
+            return False
+        entry = entry or new_entry()
+        request_limit = configured.get("requests_per_day")
+        if request_limit is not None:
+            if max(0, int(request_limit) - int(entry.get("daily_requests", 0))) <= 0:
+                return True
+        token_limit = configured.get("tokens_per_day")
+        if token_limit is not None:
+            used = int(entry.get("daily_input_tokens", 0)) + int(entry.get("daily_output_tokens", 0))
+            if max(0, int(token_limit) - used) <= 0:
+                return True
+        return False
 
     @staticmethod
     def _default_limits():
