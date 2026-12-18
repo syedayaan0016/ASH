@@ -1,7 +1,10 @@
 """Tests for the canonical agent workforce registry and platform adapters."""
 import json
 import sys
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
 from dataclasses import replace
 from pathlib import Path
 

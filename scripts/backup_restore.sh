@@ -1,4 +1,4 @@
-#!/data/user/0/ai.antigem/files/usr/bin/bash
+#!/usr/bin/env bash
 ###############################################################################
 # ASH backup / restore script (Item D: read-only additive, no migration).
 #
@@ -209,14 +209,18 @@ cmd_selftest() {
     archive="$work/ash-backup-selftest.tar"
     restore_dir="$work/restored"
 
+    # Re-invoke through the running bash so the self-calls work even where
+    # the shebang interpreter is not resolvable (e.g. Termux on Android).
+    local self=("${BASH:-bash}" "$0")
+
     # 1. Backup
-    "$0" backup "$archive" >/dev/null
+    "${self[@]}" backup "$archive" >/dev/null
 
     # 2. Check
-    "$0" check "$archive" >/dev/null
+    "${self[@]}" check "$archive" >/dev/null
 
     # 3. Restore into a fresh temp dir and compare listing.
-    "$0" restore "$archive" "$restore_dir" --force >/dev/null
+    "${self[@]}" restore "$archive" "$restore_dir" --force >/dev/null
 
     local orig_list restored_list
     orig_list="$(tar -tf "$archive" | grep -v '/$' | sort)"

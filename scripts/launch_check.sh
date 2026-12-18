@@ -28,7 +28,7 @@ fi
 step "secret scan (optional: detect-secrets)"
 DS="$(command -v detect-secrets || true)"
 if [ -z "$DS" ]; then
-  for candidate in "$TMPDIR/opencode/stage3-sec-venv/bin/detect-secrets" \
+  for candidate in "${TMPDIR:-/tmp}/opencode/stage3-sec-venv/bin/detect-secrets" \
                    "$HOME/projects/titan-tools/.venv-graphify/bin/detect-secrets"; do
     [ -x "$candidate" ] && DS="$candidate" && break
   done
@@ -59,11 +59,20 @@ cleanup() { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }
 trap cleanup EXIT
 for i in 1 2 3 4 5 6 7 8 9 10; do
   sleep 1
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://127.0.0.1:$PORT/api/status" 2>/dev/null)
+  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null)
   [ "$code" = "200" ] && break
 done
-for path in / /api/status /api/trace /api/payments/config /app.js; do
+# The session token is embedded in the served shell; /api/* requires it.
+TOKEN=$(curl -s --max-time 3 "http://127.0.0.1:$PORT/" 2>/dev/null \
+  | sed -n 's/.*<meta name="ash-token" content="\([^"]*\)".*/\1/p' | head -1)
+[ -n "$TOKEN" ] || { echo "session token not found in served shell"; FAIL=1; }
+for path in / /js/app.js; do
   code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "http://127.0.0.1:$PORT$path" 2>/dev/null)
+  printf '%-24s %s\n' "$path" "$code"
+  [ "$code" = "200" ] || FAIL=1
+done
+for path in /api/status /api/trace /api/payments/config; do
+  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 -H "X-ASH-Token: $TOKEN" "http://127.0.0.1:$PORT$path" 2>/dev/null)
   printf '%-24s %s\n' "$path" "$code"
   [ "$code" = "200" ] || FAIL=1
 done
