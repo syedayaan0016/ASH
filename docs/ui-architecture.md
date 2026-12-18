@@ -41,7 +41,7 @@ uses both at call time.
 Whitelisted only: `/`, `/js/{api,chat,app}.js`, `/css/{theme,glass,responsive}.css`,
 `/manifest.json` (alias `/manifest.webmanifest`), `/sw.js`,
 `/assets/icons/icon-{192,512}.png`. Static assets are cached by the service
-worker (`ash-beta-shell-v8`); `/api/*` always goes to the network.
+worker (`ash-beta-shell-v11`); `/api/*` always goes to the network.
 
 ## Security boundaries
 

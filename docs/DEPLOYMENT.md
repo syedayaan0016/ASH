@@ -31,11 +31,13 @@ inference.
 Build once, run anywhere (amd64 and arm64, including Snapdragon-class ARM64):
 
     docker buildx build --platform linux/amd64,linux/arm64 -t ash:latest .
-    docker run --rm -p 127.0.0.1:8765:8765 --env-file .env ash:latest
+    docker run --rm --network host --env-file .env ash:latest   # Linux
 
 The container binds loopback only (`--host 127.0.0.1`) and runs as a non-root
-user. Publish the port to reach it from the host/browser. See `Dockerfile` and
-`.dockerignore`.
+user. Because the server listens on the container's loopback, published ports
+(`-p`) cannot reach it; on Linux use `--network host` so the browser reaches
+`http://127.0.0.1:8765/`. On non-Linux hosts, run ASH natively (Mode A). See
+`Dockerfile` and `.dockerignore`.
 
 ### Mode C — OCI Oracle Cloud Always Free (optional, never mandatory)
 

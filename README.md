@@ -27,7 +27,7 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|payments|demo`.
 - **Payments (optional):** `payments/` — hosted Stripe/Razorpay checkout (no card data ever touches ASH), HMAC-verified webhooks, idempotent privacy-minimal ledger, loopback-only receiver, test keys enforced until `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 571 passing (mocked providers; no live provider calls).
+- **Tests:** `python -m pytest -q` — 609 passing, 3 skipped (mocked providers; no live provider calls unless ASH_LIVE_TESTS=1).
 
 ## Quick start
 

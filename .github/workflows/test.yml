@@ -39,6 +39,31 @@ jobs:
         run: bash scripts/launch_check.sh
       - name: Release identity
         run: bash scripts/release_check.sh
+      - name: Dependency vulnerability scan
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit -r requirements.txt --progress-spinner off
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image (multi-stage)
+        run: docker build -t ash:ci .
+      - name: Container smoke test (loopback-only bind, host network)
+        run: |
+          # The ASH server binds 127.0.0.1 by design, so published ports
+          # cannot reach it (DNAT targets the container IP). Host networking
+          # shares the runner's loopback. Linux only.
+          docker run -d --name ash-ci --network host ash:ci
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/ >/dev/null 2>&1; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs ash-ci || true
+          docker rm -f ash-ci >/dev/null 2>&1 || true
+          [ "$ok" = "1" ]
 
   android:
     runs-on: ubuntu-latest
@@ -49,9 +74,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
-        with:
-          api-level: 37
-          build-tools: "37.0.0"
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
       - name: Assemble debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon

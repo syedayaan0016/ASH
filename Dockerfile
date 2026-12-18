@@ -8,9 +8,11 @@
 # Build for any platform:
 #   docker buildx build --platform linux/amd64,linux/arm64 -t ash:latest .
 #
-# Run (loopback-only, as the server refuses non-loopback binds):
-#   docker run --rm -p 127.0.0.1:8765:8765 \
-#     --env-file .env ash:latest
+# Run (loopback-only, as the server refuses non-loopback binds). Because the
+# process listens on 127.0.0.1 inside the container, published ports cannot
+# reach it (DNAT targets the container IP); on Linux use host networking:
+#   docker run --rm --network host --env-file .env ash:latest
+# On non-Linux hosts, run ASH natively (Mode A) instead.
 ###############################################################################
 
 # ---------- Stage 1: install pure-Python dependencies ----------

@@ -25,6 +25,17 @@ _pl.COOLDOWN_FILE = Path(_cd_tmp) / "llm_cooldowns.json"
 lp.COOLDOWN_FILE = _pl.COOLDOWN_FILE
 
 
+@pytest.fixture(autouse=True)
+def _dummy_provider_key(monkeypatch):
+    """Make the suite hermetic: chat() needs one configured provider key.
+
+    No real request is made (llm_chat is mocked in every test). Tests that
+    assert the unconfigured message patch the router or clear the keys
+    themselves, which still takes precedence.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+
+
 # ---------- helpers ----------
 def _setup_dirs(tmp_path):
     mem_dir = tmp_path / "memory"
