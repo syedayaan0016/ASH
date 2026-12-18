@@ -3,24 +3,25 @@ Source of truth for resumable development sessions. Update at meaningful milesto
 Do NOT rescan the whole repo; read only files relevant to the current task.
 
 ## Current project status
-Branch: `milestone/0.3.4-security-reliability` (clean, pushed to origin).
-Tree: clean. Last commit `7c363ed` (zero-paid survival engine, local-AI fallback, infra status endpoint, Owner Portal P0).
+Branch: `milestone/0.3.4-security-reliability`.
+Tree: clean. Last commit `cf82bf2` (hermetic tests + CI repair + opt-in live provider tests; previous `0eb07d6` token-efficiency caching).
+Independent production-readiness audit (`SAGE_035_AUDIT`) verdict: local-first release APPROVE WITH CONDITIONS; hosted/public deployment REJECT until hosted mode + operator identity are owner-decided.
 ASH is a local-first, loopback-only Python PWA. Runtime deps: `requests` + `python-dotenv` only.
 No commits/pushes/deploys without explicit approval.
 
 ## Active task
-TITAN — Token & Context Optimization (in progress).
-Goal: minimize input/output tokens, API calls, repeated repo analysis and context consumption across ASH development sessions, without reducing quality/security/testing.
+None. Token & Context Optimization is implemented (context caching, compacted prompts, state file, measurement baseline).
 
 ## Completed work
 - Unified Liquid Glass UI redesign + live voice session + Owner Portal P0 (commit `ac45fd9`).
 - Zero-paid survival engine + local-AI fallback + `/api/infra/status` + backup_restore.sh + Dockerfile/docs (commit `7c363ed`).
-- Full suite green: 599 passed.
+- Token-efficiency caching + compacted context prompts (commit `0eb07d6`).
+- Hermetic tests, CI repair (Android SDK, pip-audit, Docker build), opt-in live provider tests (commit `cf82bf2`).
 
 ## Remaining work
-- Implement token/context optimization system (this task): docs/agent-state.md + concise project map + measurement framework.
-- Verify: targeted + full test suite stays green after any change.
-- No pending architecture/state-contract, legal/operator, SAGE, or commit/push gates for this task.
+- Push commits (`0eb07d6`, `cf82bf2`) to origin when the owner approves.
+- Confirm GitHub CI is green after the workflow repair (needs a push to run).
+- Optional later: Android instrumentation tests, live-session runtime test, hosted-mode design (owner-gated).
 
 ## Important file paths
 Runtime:
@@ -42,7 +43,7 @@ Config: pyproject.toml, requirements.txt, requirements-dev.txt, .env.example
 None for this task. (External gates that exist but are not blocking here: architecture/state-contract change, legal/operator identity, SAGE review, commit/push approval.)
 
 ## Last verified test results
-Full suite `python -m pytest -q`: **599 passed** (after commit `7c363ed`).
+Full suite `python -m pytest -q`: **609 passed, 3 skipped** (opt-in live tests) after commit `cf82bf2`; verified again from a clean HEAD export without `.env` or runtime state.
 Targeted runs green: test_quota, test_hybrid_router, test_local_resources, test_backup_restore, test_ash_ui, test_ash_0_2_1, test_assistant_cli.
 Baseline before this task: 571 passed.
 
