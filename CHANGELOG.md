@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Unified redesign (SAGE-approved, owner Option A): one token/glass system
+  with inline SVG icons, motion tokens (no overshoot/infinite loops,
+  transform-only progress), shared overflow navigation, Home status +
+  Activity strips, single Settings screen (Reduce-motion switch, read-only
+  Payments status, unified privacy copy), structured cards replacing JSON
+  dumps, Images prompt pill + segmented pickers + consent switch, and a
+  live voice session: the orb morphs from its dock over the preserved
+  chat (520ms FLIP, reversed on exit) with real-lifecycle states
+  (listening/processing/responding/speaking/interrupted/disconnected),
+  captions, mute/end/keyboard controls, and generation-token interrupt
+  handling. Reduced-motion (OS or manual) uses opacity-only transitions.
+- Owner Portal P0 (`owner_portal/`): separate loopback-only, read-only
+  ledger viewer with owner-token server-side sessions. No subscriptions,
+  payouts, or live-mode controls (gated per docs/OWNER_PORTAL.md).
 - Completion pass: Razorpay checkout now uses an order-scoped capability
   token (the session token is never embedded in the checkout page; payment
   verify/cancel/retry accept the capability bound to that order);

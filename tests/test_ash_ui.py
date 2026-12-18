@@ -116,7 +116,7 @@ def test_service_worker_keeps_api_live_and_refreshes_app_script():
     assert "url.pathname.startsWith('/js/')" in worker
     assert "url.pathname.startsWith('/css/')" in worker
     assert "networkFirst(event.request)" in worker
-    assert "ash-beta-shell-v10" in worker
+    assert "ash-beta-shell-v11" in worker
 
 
 def test_service_worker_never_caches_token_or_checkout():
@@ -628,7 +628,7 @@ def test_service_worker_shell_matches_whitelist():
 
 
 def test_proposal_content_and_decision_endpoints(tmp_path):
-    import automation.approval as approval
+    from automation import approval
     proposal_dir = approval.PROPOSAL_ROOT
     proposal_dir.mkdir(parents=True, exist_ok=True)
     proposal = proposal_dir / "endpoint_probe.py"
@@ -717,6 +717,7 @@ def test_frontend_busy_state_and_workspace_render_guard():
 
 def test_constant_time_equal_handles_non_ascii():
     import hmac as _hmac
+
     from ash_ui.server import constant_time_equal
     assert constant_time_equal("é", "é") is True
     assert constant_time_equal("é", "e") is False
@@ -771,3 +772,88 @@ def test_android_voice_permission_flow():
     assert "micConsentPending" in kotlin
     # A missing recognizer must fail cleanly instead of reporting success.
     assert "val activeRecognizer = recognizer ?: return false" in kotlin
+
+
+def test_unified_redesign_contract():
+    html = server.index_html()
+    js = web_text("js/app.js")
+    components_css = web_text("css/components.css")
+    theme_css = web_text("css/theme.css")
+    # Inline SVG sprite replaces unicode/emoji iconography.
+    for symbol in ("i-home", "i-memory", "i-agents", "i-automation", "i-tasks",
+                   "i-images", "i-settings", "i-about", "i-mic", "i-search",
+                   "i-sun", "i-moon", "i-volume"):
+        assert f'id="{symbol}"' in html, symbol
+    for glyph in ("⌂", "◉", "✧", "↻", "▤", "▧", "ⓘ", "⋯", "🎙", "⌕"):
+        assert glyph not in html
+    assert '<svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>' in html
+    # Shared overflow navigation on desktop (Settings/Automation inside it).
+    assert 'id="navOverflow"' in html
+    assert 'id="navMoreBtn"' in html
+    assert "$('navMoreBtn')?.addEventListener('click'" in js
+    # Home status strip + Activity strip (real counts only).
+    assert 'id="homeStatusDetails"' in html
+    assert 'id="homeActivity"' in html
+    assert "setTextIfChanged($('homeActivity')" in js
+    # Panels relocated with IDs intact for Settings composition.
+    for panel_id in ("panelPersonality", "panelTools", "panelSystem",
+                     "panelAgent", "panelTrace", "panelPulse"):
+        assert f'id="{panel_id}"' in html
+    assert "restoreSidebarPanels" in js
+    assert "personalityPanel" in js and "toolsPanel" in js
+    # Structured cards: per-endpoint allowlists, no silent field loss.
+    assert "const CARD_FIELDS = {" in js
+    for kind in ("workers:", "tasks:", "jobs:", "proposals:"):
+        assert kind in js
+    assert "renderObjectFields" in js
+    assert "detail.join('\\n\\n')" in js
+    # Single privacy copy source for Settings + About.
+    assert js.count("PRIVACY_POLICY_LINES") >= 3
+    # Reduce-motion manual setting (in addition to the OS preference).
+    assert "function applyReduceMotion" in js
+    assert "id = 'reduceMotionSwitch'" in js
+    assert "body.reduce-motion" in web_text("css/responsive.css")
+    # Payments section shows boolean config status only.
+    assert "razorpay_key_set" in js
+    assert "paymentsCard" in js
+    # Motion discipline: no overshoot springs, no infinite dot/wave loops.
+    assert "cubic-bezier(.34,1.56,.64,1)" not in components_css
+    assert "cubic-bezier(.2,.9,.2,1.4)" not in components_css
+    assert "@keyframes sogWave" not in components_css
+    assert "animation: pulse" not in theme_css
+    assert "scaleX(" in js  # progress bars animate transform, not width
+    assert "fill.style.transform" in js
+    # Orb-wrap no longer consumes a backdrop-filter surface.
+    assert 'class="orb-wrap lg-glass"' not in html
+
+
+def test_live_session_contract():
+    html = server.index_html()
+    js = web_text("js/app.js")
+    glass_css = web_text("css/glass.css")
+    # Live layer exists inside chat; dock orb is a real button.
+    assert 'id="liveSession"' in html
+    assert 'id="liveOrb"' in html
+    assert 'id="liveCaption"' in html
+    assert 'id="liveEnd"' in html and 'id="liveMute"' in html
+    assert '<button type="button" class="orb" id="assistantOrb"' in html
+    # State machine driven by real lifecycle with generation-token guards.
+    for token in ("function enterLive()", "function stopLive()",
+                  "function startDictation(gen)", "scheduleLiveTurn",
+                  "stopLiveAudio", "liveGen++", "speechSynthesis.cancel()",
+                  "stopSpeaking", "setAttribute('inert', '')",
+                  "removeAttribute('inert')"):
+        assert token in js, token
+    # FLIP morph scales a fixed-size orb (no animated width/height layout).
+    assert "cubic-bezier(.22,1,.36,1)" in js
+    assert ".live-session" in glass_css
+    assert '[data-state="speaking"]' in glass_css
+    assert '[data-state="interrupted"]' in glass_css
+    assert "liveRing" in glass_css
+    # Interim captions distinct from final submit path.
+    assert "result.isFinal" in js
+    assert "scheduleLiveTurn(gen, 350)" in js
+    # Navigating away must stop the session (never run behind a hidden chat),
+    # and navigation surfaces are inert while live.
+    assert "if (liveActive) stopLive();" in js
+    assert "aside.sidebar, nav.tabbar, main.workspace" in js

@@ -14,6 +14,8 @@
     --danger: #ff9fb0;
     --shadow: 0 22px 64px rgba(0, 0, 0, 0.62);
     color-scheme: dark;
+    --dur-instant: 120ms; --dur-fast: 220ms; --dur-slow: 420ms; --dur-cinematic: 520ms;
+    --ease-out: cubic-bezier(.16,1,.3,1); --ease-morph: cubic-bezier(.22,1,.36,1); --ease-exit: cubic-bezier(.5,0,.75,0);
   }
   body.light, html.theme-light body {
     --bg: #f3f6fc;
@@ -74,8 +76,7 @@
     border-radius: 999px; background: var(--surface-2); border: 1px solid var(--stroke);
     font-size: 12px; margin: 0 6px 6px 0; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan);
-    box-shadow: 0 0 10px var(--cyan); animation: pulse 2s infinite; }
-  @keyframes pulse { 50% { opacity: 0.45; } }
+    box-shadow: 0 0 10px var(--cyan); }
   .stat { display: flex; justify-content: space-between; font-size: 13px;
     padding: 7px 0; border-bottom: 1px solid var(--stroke); }
   .stat span:last-child { color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -83,9 +84,9 @@
     border-radius: 16px; background: var(--surface-2); font-size: 12px; color: var(--muted); }
   .lg-progress { height: 4px; border-radius: 999px; background: var(--surface-2);
     overflow: hidden; margin-top: 8px; border: 1px solid var(--stroke); }
-  .lg-progress-fill { height: 100%; width: 0;
+  .lg-progress-fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left center;
     background: linear-gradient(90deg, var(--accent), var(--cyan));
-    transition: width 0.3s ease; }
+    transition: transform var(--dur-fast) ease; }
   .lg-panel { border: 1px solid var(--stroke); border-radius: 18px;
     background: var(--surface-2); padding: 8px 12px; }
   .lg-panel > summary { cursor: pointer; font-size: 11px; letter-spacing: 1.4px;
@@ -114,7 +115,7 @@
   .nav button[aria-current="page"] { border-color: var(--accent);
     background: rgba(79, 195, 255, 0.14); color: var(--text); }
 
-  .chat { display: flex; flex-direction: column; min-height: 0;
+  .chat { position: relative; display: flex; flex-direction: column; min-height: 0;
     overflow: hidden; border-radius: 26px; }
   .chat-header { display: flex; align-items: center; justify-content: space-between;
     padding: 16px 22px; border-bottom: 1px solid var(--stroke); }
@@ -165,7 +166,9 @@
   .pulse { margin-bottom: 7px; font-size: 10px; }
   .pulse-track { height: 4px; border-radius: 999px; background: var(--surface-2);
     margin-top: 4px; overflow: hidden; }
-  .pulse-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--cyan)); }
+  .pulse-fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left center;
+    background: linear-gradient(90deg, var(--accent), var(--cyan));
+    transition: transform var(--dur-fast) ease; }
 
   /* Mobile tab bar: hidden on wide screens. */
   .tabbar { display: none; }
@@ -199,3 +202,15 @@
 
 /* Light theme: user bubbles keep dark surfaces readable with light text. */
 body.light .msg.user .bubble, html.theme-light body .msg.user .bubble { background: #d7e6ff; }
+
+/* Unified icon sizing (inline SVG sprite). */
+.ic { width: 20px; height: 20px; flex: none; vertical-align: -4px; }
+.tabbar .ic { width: 21px; height: 21px; }
+
+/* Shared nav overflow (desktop More + mobile sheet) and Home status strip. */
+.nav-overflow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.nav-overflow[hidden] { display: none !important; }
+.home-status { margin: 0 12px 10px; }
+.home-status h3 { margin: 12px 0 4px; font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.activity-strip { padding: 6px 2px 2px; font-size: 12px; color: var(--muted); }
+.activity-strip:empty { display: none; }

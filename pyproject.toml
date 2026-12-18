@@ -28,7 +28,7 @@ py-modules = ["ash", "dev"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*", "automation*", "providers*", "ash_ui*", "payments*", "frontend*"]
+include = ["core*", "automation*", "providers*", "ash_ui*", "payments*", "frontend*", "owner_portal*"]
 exclude = ["automation.proposals*"]
 
 [tool.setuptools.package-data]

@@ -1,4 +1,4 @@
-const CACHE = 'ash-beta-shell-v10';
+const CACHE = 'ash-beta-shell-v11';
 const SHELL = [
   '/',
   '/js/theme-init.js',

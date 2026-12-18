@@ -24,10 +24,15 @@ async function exportConversation() {
 }
 
   function setOrb(state, label) {
-    const orb = $('assistantOrb');
-    orb.dataset.state = state;
-    orb.setAttribute('aria-label', 'ASH ' + state);
+    document.querySelectorAll('.orb').forEach((orb) => {
+      orb.dataset.state = state;
+      if (orb.id === 'assistantOrb') {
+        orb.setAttribute('aria-label', state === 'idle' ? 'ASH idle. Start live voice session' : 'ASH ' + state);
+      }
+    });
     setTextIfChanged($('orbStatus'), label);
+    const liveLabel = $('liveStateLabel');
+    if (liveLabel && typeof liveActive !== 'undefined' && liveActive) liveLabel.textContent = label;
   }
 
   function applyTheme(light) {
@@ -40,6 +45,13 @@ async function exportConversation() {
     try { localStorage.setItem('ash-theme', light ? 'light' : 'dark'); } catch { /* Theme still changes for this session. */ }
     if (typeof window._ashSyncThemeSwitch === 'function') window._ashSyncThemeSwitch();
   }
+
+  function applyReduceMotion(on) {
+    document.body.classList.toggle('reduce-motion', Boolean(on));
+    document.documentElement.classList.toggle('reduce-motion', Boolean(on));
+    try { localStorage.setItem('ash-reduced-motion', on ? '1' : '0'); } catch { /* session-only */ }
+  }
+  try { if (localStorage.getItem('ash-reduced-motion') === '1') applyReduceMotion(true); } catch { /* session-only */ }
 
   const ASH_TOKEN = document.querySelector('meta[name="ash-token"]')?.content || '';
   const IS_LOOPBACK_HOST = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
@@ -70,13 +82,102 @@ async function exportConversation() {
     const mem = $('memoryCommand'); if (mem) { mem.disabled = true; mem.placeholder = 'Unavailable in static preview'; }
   }
 
-  function card(title, detail) {
+  // Phase 2 relocation (SAGE): status-panel contents move into the Home status
+  // strip; Personality/Tools panels and the pay button move into Settings on
+  // demand and restore to the sidebar when leaving Settings. IDs/flows intact.
+  const PANEL_MOVES = [['panelSystem', 'homeStatusSystem'], ['panelAgent', 'homeStatusAgent'], ['panelTrace', 'homeStatusTrace'], ['panelPulse', 'homeStatusPulse']];
+  for (const [panelId, mountId] of PANEL_MOVES) {
+    const panel = document.getElementById(panelId);
+    const mount = document.getElementById(mountId);
+    if (panel && mount) { [...panel.childNodes].forEach((n) => mount.appendChild(n)); panel.remove(); }
+  }
+  const personalityPanel = $('panelPersonality');
+  const toolsPanel = $('panelTools');
+  const payBtnEl = $('razorpayPay');
+  const PANEL_HOMES = [personalityPanel, toolsPanel, payBtnEl]
+    .map((el) => (el ? [el, el.parentElement, el.nextElementSibling] : null)).filter(Boolean);
+  function restoreSidebarPanels() {
+    for (const [el, parent, next] of PANEL_HOMES) {
+      if (!el || !parent) continue;
+      if (next && next.parentNode === parent) parent.insertBefore(el, next);
+      else parent.appendChild(el);
+    }
+  }
+
+  // Single privacy-copy source feeding both Settings and About (SAGE Phase 2).
+  const PRIVACY_POLICY_LINES = [
+    'ASH is a single-user local app. Memory, recent conversation context, image prompts/history/files, and app preferences are stored on this device. Local files are not encrypted.',
+    'Conversation context is kept in a local file for follow-up replies until you clear it in Settings. Browser tab history is also kept in session storage until you clear it or close the tab.',
+    'Configured external AI providers may receive the current message and relevant context, including promoted memory, when a request is routed to them. Local-only mode prevents text-provider egress. Image generation uses a cloud provider and is sent only after the explicit consent checkbox.',
+    'Provider keys stay on the backend and are never sent to the browser.',
+    'No analytics, no advertising SDKs, and no tracking cookies are built into this local interface.',
+    'Retention: saved chat, memory, and image records remain until you delete them. Export or delete conversation in Settings; edit/delete memory in Memory; delete generated images in Images. Browser preferences can be removed from browser storage.',
+    'The loopback session token prevents ordinary cross-site browser requests. It does not defend against other software running on the same device.',
+    'This local notice is not a legal compliance claim. Any public operator must provide its identity, contact, purposes, legal basis, retention schedule, and privacy-request process after qualified legal review.',
+  ];
+
+  // Per-endpoint structured-card field order (SAGE Phase 1). Allowlisted scalar
+  // fields render first as label/value rows; any remaining scalar fields follow,
+  // and nested values render inside a JSON <details>, so no field that the old
+  // JSON dump showed can silently disappear.
+  const CARD_FIELDS = {
+    workers: ['state', 'title', 'started_at', 'finished_at', 'thread_alive'],
+    tasks: ['status', 'title', 'description', 'created_at', 'updated_at'],
+    jobs: ['status', 'desired_status', 'title', 'created_at', 'updated_at', 'error'],
+    proposals: ['decision', 'file', 'title', 'path', 'created_at', 'updated_at'],
+  };
+  const CARD_TITLE_KEYS = new Set(['title', 'name', 'id', 'file', 'path']);
+
+  function fieldRow(content, label, value) {
+    const row = document.createElement('div'); row.className = 'trace-row';
+    const name = document.createElement('span'); name.textContent = label;
+    const val = document.createElement('span'); val.textContent = value;
+    row.append(name, val); content.appendChild(row);
+  }
+
+  function renderObjectFields(content, obj, kind) {
+    const order = CARD_FIELDS[kind] || [];
+    const keys = [
+      ...order.filter((key) => key in obj),
+      ...Object.keys(obj).filter((key) => !order.includes(key)),
+    ];
+    for (const key of keys) {
+      if (CARD_TITLE_KEYS.has(key)) continue;
+      const value = obj[key];
+      if (value === null || value === undefined) continue;
+      const label = key.replace(/_/g, ' ');
+      if (typeof value === 'object') {
+        const det = document.createElement('details');
+        const sum = document.createElement('summary'); sum.textContent = label;
+        const pre = document.createElement('pre'); pre.textContent = JSON.stringify(value, null, 2);
+        det.append(sum, pre); content.appendChild(det);
+      } else {
+        fieldRow(content, label, String(value));
+      }
+    }
+  }
+
+  function card(title, detail, kind) {
     const node = document.createElement('article');
     node.className = 'data-card';
     const heading = document.createElement('h3'); heading.textContent = title; node.appendChild(heading);
-    const content = document.createElement('pre');
-    content.textContent = typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2);
-    node.appendChild(content);
+    if (typeof detail === 'string') {
+      const content = document.createElement('pre');
+      content.textContent = detail;
+      node.appendChild(content);
+    } else if (Array.isArray(detail) && detail.every((e) => Array.isArray(e) && e.length === 2)) {
+      const content = document.createElement('div');
+      detail.forEach(([label, value]) => fieldRow(content, String(label), String(value ?? '')));
+      node.appendChild(content);
+    } else if (Array.isArray(detail)) {
+      const content = document.createElement('pre');
+      content.textContent = detail.join('\n\n');
+      node.appendChild(content);
+    } else if (detail && typeof detail === 'object') {
+      const content = document.createElement('div');
+      renderObjectFields(content, detail, kind);
+      node.appendChild(content);
+    }
     return node;
   }
 
@@ -245,6 +346,7 @@ async function exportConversation() {
   }
 
   function showScreen(name) {
+    if (liveActive) stopLive();
     screenRenderToken += 1;
     const chat = document.querySelector('main.chat');
     const workspace = $('workspace');
@@ -254,6 +356,7 @@ async function exportConversation() {
     });
     chat.hidden = name !== 'chat'; workspace.hidden = name === 'chat';
     document.body.dataset.screen = name;
+    if (name !== 'settings') restoreSidebarPanels();
     if (name === 'chat') return;
     const titles = { memory: 'Memory Centre', agents: 'Agent Workspace', automation: 'Automation Centre', tasks: 'Tasks', images: 'Image Studio', settings: 'Settings', about: 'About, Privacy & Legal' };
     setTextIfChanged($('workspaceTitle'), titles[name] || 'ASH');
@@ -272,7 +375,7 @@ async function exportConversation() {
     if (name === 'memory') {
       const form = document.createElement('form'); form.className = 'memory-form';
       const searchWrap = document.createElement('div'); searchWrap.className='sog-search'; searchWrap.style.marginBottom='10px';
-      const searchIcon = document.createElement('span'); searchIcon.className='sog-search-icon'; searchIcon.textContent='⌕';
+      const searchIcon = document.createElement('span'); searchIcon.className='sog-search-icon'; searchIcon.innerHTML='<svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>';
       const search = document.createElement('input'); search.id = 'memorySearch'; search.placeholder = 'Live search memories…'; search.setAttribute('aria-label', 'Search saved memories');
       searchWrap.append(searchIcon, search);
       const command = document.createElement('input'); command.id = 'memoryWorkspaceCommand'; command.placeholder = 'on / off / add general <memory>'; command.maxLength = 240; command.setAttribute('aria-label', 'Memory command');
@@ -295,20 +398,30 @@ async function exportConversation() {
       themeComp.innerHTML = '<h3>Solar / lunar theme</h3><p>Switches ASH theme. Preference is saved on this device.</p>';
       const themeLabel = document.createElement('label'); themeLabel.className='sog-switch';
       const themeInput = document.createElement('input'); themeInput.type='checkbox'; themeInput.id='sogThemeSwitch'; themeInput.checked = !document.body.classList.contains('light');
-      const track = document.createElement('span'); track.className='sog-switch-track'; const thumb=document.createElement('span'); thumb.className='sog-switch-thumb'; thumb.textContent='☀'; track.appendChild(thumb);
+      const track = document.createElement('span'); track.className='sog-switch-track'; const thumb=document.createElement('span'); thumb.className='sog-switch-thumb'; thumb.innerHTML='<svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg>'; track.appendChild(thumb);
       const meta = document.createElement('span'); meta.className='sog-switch-meta'; meta.innerHTML='<b id="sogThemeName">Lunar glass</b><span id="sogThemeHint">Dark smoked optical mode</span>';
       themeLabel.append(themeInput, track, meta);
       themeInput.addEventListener('change', () => { applyTheme(!themeInput.checked); syncThemeSwitch(); });
       themeComp.appendChild(themeLabel); grid.appendChild(themeComp);
+      const motionComp = document.createElement('div'); motionComp.className = 'sog-component';
+      motionComp.innerHTML = '<h3>Reduce motion</h3><p>Stops interface animation on this device. The system preference still applies.</p>';
+      const motionLabel = document.createElement('label'); motionLabel.className = 'sog-switch';
+      const motionInput = document.createElement('input'); motionInput.type = 'checkbox'; motionInput.id = 'reduceMotionSwitch';
+      motionInput.checked = document.body.classList.contains('reduce-motion');
+      const motionTrack = document.createElement('span'); motionTrack.className = 'sog-switch-track';
+      const motionMeta = document.createElement('span'); motionMeta.className = 'sog-switch-meta';
+      motionMeta.innerHTML = '<b>Reduce motion</b><span>Calm, static interface</span>';
+      motionInput.addEventListener('change', () => applyReduceMotion(motionInput.checked));
+      motionLabel.append(motionInput, motionTrack, motionMeta); motionComp.appendChild(motionLabel); grid.appendChild(motionComp);
 
       // Elastic volume control (real: controls browser TTS volume when used; saved locally)
       const volComp = document.createElement('div'); volComp.className='sog-component';
       volComp.innerHTML = '<h3>Elastic volume</h3><p>Controls voice reply volume for browser speech output (saved on device). Native/unsupported playback may ignore this.</p>';
       const volWrap = document.createElement('div'); volWrap.className='sog-volume';
-      const volIcon = document.createElement('span'); volIcon.className='vol-icon'; volIcon.textContent='◔';
+      const volIcon = document.createElement('span'); volIcon.className='vol-icon'; volIcon.innerHTML='<svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg>';
       const vol = document.createElement('input'); vol.type='range'; vol.min='0'; vol.max='100'; vol.value=String(Number(localStorage.getItem('ash-tts-volume') ?? 80)); vol.className='sog-slider'; vol.id='ttsVolumeSlider'; vol.setAttribute('aria-label', 'Voice reply volume');
       const volOut = document.createElement('output'); volOut.id='ttsVolumeOut';
-      const syncVol = ()=>{ const v=Number(vol.value); vol.style.setProperty('--p', v+'%'); volOut.textContent=v+'%'; localStorage.setItem('ash-tts-volume', String(v)); window.ashTtsVolume = v/100; volIcon.textContent = v<5?'○':v<35?'◔':v<70?'◑':'●'; };
+      const syncVol = ()=>{ const v=Number(vol.value); vol.style.setProperty('--p', v+'%'); volOut.textContent=v+'%'; localStorage.setItem('ash-tts-volume', String(v)); window.ashTtsVolume = v/100; volIcon.style.opacity = String(0.35 + 0.65 * (v / 100)); };
       vol.addEventListener('input', syncVol); syncVol();
       volWrap.append(volIcon, vol, volOut); volComp.appendChild(volWrap); grid.appendChild(volComp);
 
@@ -375,7 +488,7 @@ async function exportConversation() {
         const sw=$('sogThemeSwitch'); if(sw) sw.checked=dark;
         const n=$('sogThemeName'); if(n) n.textContent = dark ? 'Lunar glass' : 'Solar glass';
         const h=$('sogThemeHint'); if(h) h.textContent = dark ? 'Dark smoked optical mode' : 'Light glass mode';
-        const thumbEl = sw?.parentElement?.querySelector('.sog-switch-thumb'); if(thumbEl) thumbEl.textContent = dark ? '☾' : '☀';
+        const thumbEl = sw?.parentElement?.querySelector('.sog-switch-thumb'); if(thumbEl) thumbEl.innerHTML = dark ? '<svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg>' : '<svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg>';
       }
       syncThemeSwitch();
       window._ashSyncThemeSwitch = syncThemeSwitch;
@@ -411,7 +524,7 @@ async function exportConversation() {
         box.appendChild(card('About this preview', 'This page shows the ASH UI shell only. It does not prove a private/local session on this host and does not process your data.'));
         return;
       }
-      box.appendChild(card('Privacy', 'Memory stays on this device; local storage holds it unencrypted on this device. Image prompts and metadata are stored locally; generated files stay local. Text sent to a configured cloud provider is transmitted to that provider (enable local-only mode to keep everything on-device); image prompts are sent only after the explicit consent checkbox. Provider keys stay on the backend. Recent conversation context is saved to a local file for follow-up replies, and this tab keeps its own browser-session copy, until you clear it. This local interface uses no analytics and no tracking cookies.'));
+      box.appendChild(card('Privacy', PRIVACY_POLICY_LINES));
       box.appendChild(card('Your data controls', 'Export: use “Export my memory (JSON)” and “Export conversation (JSON)”. Delete: remove items in Memory, or run `/memory delete <ID>` / disable memory; clear saved chat below. Account deletion: ASH has no cloud account in this local build; local data is stored in the ASH memory/ folder on this device and can be removed by the operator. Data-retention/legal requests for a deployed service must be handled by that service operator.'));
       box.appendChild(card('Terms & disclosures', 'Local-first beta software provided as-is; no warranty. AI responses can be wrong—verify important output. Quotas/rate limits depend on the provider you configure; ASH shows provider status but cannot guarantee third-party availability. Payments are optional and handled by the configured payment provider; ASH does not store card data. No compliance certification is claimed by this UI.'));
       const clear = document.createElement('button'); clear.textContent = 'Clear saved conversation';
@@ -433,6 +546,28 @@ async function exportConversation() {
         }
       });
       box.appendChild(clear);
+      const paymentsCard = card('Payments', 'Loading payment status\u2026');
+      box.appendChild(paymentsCard);
+      api('/api/payments/config').then((cfg) => {
+        if (!currentScreenIs('settings', screenRenderToken)) return;
+        paymentsCard.replaceChildren();
+        const payHeading = document.createElement('h3'); payHeading.textContent = 'Payments'; paymentsCard.appendChild(payHeading);
+        const payBody = document.createElement('div');
+        fieldRow(payBody, 'provider', cfg.provider || 'not configured');
+        fieldRow(payBody, 'currency', cfg.currency || '\u2014');
+        fieldRow(payBody, 'amount', `${cfg.currency || ''} ${((cfg.amount_minor || 0) / 100).toFixed(2)}`);
+        fieldRow(payBody, 'razorpay keys', cfg.razorpay_key_set ? 'configured' : 'not configured');
+        fieldRow(payBody, 'webhooks', cfg.razorpay_webhook_set ? 'configured' : 'not configured');
+        fieldRow(payBody, 'mode', cfg.live ? 'live' : 'test');
+        paymentsCard.appendChild(payBody);
+      }).catch(() => {
+        if (!currentScreenIs('settings', screenRenderToken)) return;
+        const pre = paymentsCard.querySelector('pre');
+        if (pre) pre.textContent = 'Payment status unavailable.';
+      });
+      if (payBtnEl) box.appendChild(payBtnEl);
+      if (personalityPanel) box.appendChild(personalityPanel);
+      if (toolsPanel) box.appendChild(toolsPanel);
       const aboutToken = screenRenderToken;
       api('/api/about').then((about) => {
         if (!currentScreenIs('settings', aboutToken)) return;
@@ -484,15 +619,7 @@ async function exportConversation() {
           p.textContent = contact || 'Set by the operator/deployer. No contact is bundled in this build.';
         }
         contactCard.appendChild(p); box.appendChild(contactCard);
-        box.appendChild(card('Privacy policy (local beta)', [
-          'ASH is a single-user local app. Memory, recent conversation context, image prompts/history/files, and app preferences are stored on this device. Local files are not encrypted.',
-          'Conversation context is kept in a local file for follow-up replies until you clear it in Settings. Browser tab history is also kept in session storage until you clear it or close the tab.',
-          'Configured external AI providers may receive the current message and relevant context, including promoted memory, when a request is routed to them. Local-only mode prevents text-provider egress. Image generation uses a cloud provider.',
-          'No analytics, no advertising SDKs, and no tracking cookies are built into this local interface.',
-          'Retention: saved chat, memory, and image records remain until you delete them. Export or delete conversation in Settings; edit/delete memory in Memory; delete generated images in Images. Browser preferences can be removed from browser storage.',
-          'The loopback session token prevents ordinary cross-site browser access. It does not defend against other software running on the same device.',
-          'This local notice is not a legal compliance claim. Any public operator must provide its identity, contact, purposes, legal basis, retention schedule, and privacy-request process after qualified legal review.',
-        ]));
+        box.appendChild(card('Privacy policy (local beta)', PRIVACY_POLICY_LINES));
         box.appendChild(card('Terms of service (local beta)', [
           'ASH is local beta software provided as-is, without a warranty. AI output can be wrong; verify important results and do not treat it as professional advice.',
           'Review AI-generated code and automation proposals. ASH requires explicit approval before applying a proposal; you are responsible for actions you approve.',
@@ -547,7 +674,7 @@ async function exportConversation() {
         const form = document.createElement('form'); form.className = 'memory-form';
         const title = document.createElement('input'); title.placeholder = 'Task title'; title.maxLength = 200; title.required = true; title.setAttribute('aria-label', 'Task title');
         const description = document.createElement('textarea'); description.placeholder = 'Description (optional)'; description.maxLength = 4000; description.setAttribute('aria-label', 'Task description');
-        const submit = document.createElement('button'); submit.textContent = 'Create pending task';
+        const submit = document.createElement('button'); submit.className = 'sog-btn primary'; submit.textContent = 'Create pending task';
         form.append(title, description, submit); box.appendChild(form);
         form.addEventListener('submit', async (event) => {
           event.preventDefault(); submit.disabled = true;
@@ -566,12 +693,15 @@ async function exportConversation() {
         const title = endpoints[index].includes('workers') ? 'Worker status' : endpoints[index].includes('tasks') ? 'Task status' : endpoints[index].includes('jobs') ? 'Job history' : 'Pending proposals';
         if (data.warning) { box.appendChild(card(title + ' unavailable', data.warning)); return; }
         if (Array.isArray(values) && values.length) values.forEach((item) => {
-          const node = card(item.title || item.name || item.id || item.file || item.path || title, item);
+          const kind = endpoints[index].includes('workers') ? 'workers'
+            : endpoints[index].includes('tasks') ? 'tasks'
+            : endpoints[index].includes('jobs') ? 'jobs' : 'proposals';
+          const node = card(item.title || item.name || item.id || item.file || item.path || title, item, kind);
           if (endpoints[index].includes('proposals') && (item.decision || 'pending') === 'pending') {
             let sourceReviewed = false;
             let reviewToken = '';
             const preview = document.createElement('pre'); preview.hidden = true; node.appendChild(preview);
-            const inspect = document.createElement('button'); inspect.textContent = 'Review proposal source';
+            const inspect = document.createElement('button'); inspect.className = 'sog-btn'; inspect.textContent = 'Review proposal source';
             inspect.addEventListener('click', async () => {
               inspect.disabled = true;
               const originalLabel = inspect.textContent;
@@ -586,7 +716,7 @@ async function exportConversation() {
               finally { inspect.disabled = false; inspect.textContent = originalLabel; }
             }); node.appendChild(inspect);
             ['approved', 'rejected'].forEach((decision) => {
-              const action = document.createElement('button'); action.dataset.decision = decision;
+              const action = document.createElement('button'); action.className = decision === 'approved' ? 'sog-btn primary' : 'sog-btn bad'; action.dataset.decision = decision;
               action.disabled = true; action.textContent = decision === 'approved' ? 'Approve proposal' : 'Reject proposal';
               action.addEventListener('click', async () => {
                 if (!sourceReviewed) return;
@@ -661,7 +791,7 @@ async function exportConversation() {
       fill.className = 'pulse-fill';
       const cooldown = info.cooldown_remaining || 0;
       const width = info.available ? Math.max(6, 100 - Math.min(100, cooldown / 3)) : 0;
-      fill.style.width = width + '%';
+      fill.style.transform = `scaleX(${width / 100})`;
       track.appendChild(fill);
       row.appendChild(head);
       row.appendChild(track);
@@ -684,7 +814,7 @@ async function exportConversation() {
     const fill = $('taskProgress');
     if (fill) {
       const total = jobs + tasks;
-      fill.style.width = total ? Math.max(8, Math.round((jobs / total) * 100)) + '%' : '0%';
+      fill.style.transform = `scaleX(${total ? Math.max(0.08, Math.round((jobs / total) * 100) / 100) : 0})`;
     }
   }
 
@@ -780,6 +910,7 @@ async function exportConversation() {
       setTextIfChanged($('jobs'), status.counts.jobs);
       setTextIfChanged($('tasks'), status.counts.tasks);
       setTextIfChanged($('workers'), status.counts.workers);
+      setTextIfChanged($('homeActivity'), `Jobs ${status.counts.jobs} \u00b7 Tasks ${status.counts.tasks} \u00b7 Workers ${status.counts.workers}`);
       renderPulse(status);
       renderAgentSurface(status);
 
@@ -812,6 +943,7 @@ async function exportConversation() {
     } catch (error) {
       setTextIfChanged($('networkStatus'), 'Offline / service unavailable');
       setOrb('offline', 'ASH service is unavailable');
+      if (liveActive) setLiveCaption('Disconnected. Tap the orb to retry, or End to return to chat.');
     } finally {
       _refreshing = false;
       if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Refresh status'; }
@@ -827,6 +959,7 @@ async function exportConversation() {
     $('input').value = '';
     $('composer').classList.add('busy');
     $('send').disabled = true;
+    const turnGen = liveGen; let liveScheduled = false;
     setOrb('processing', 'ASH is thinking');
     try {
       const result = await api('/api/chat', {
@@ -838,17 +971,38 @@ async function exportConversation() {
       setOrb('responding', 'ASH responded');
       const nativeBridge = window.ASHNative;
       if (window.ashVoiceMode && nativeBridge && typeof nativeBridge.speak === 'function') {
-        try { nativeBridge.speak(result.reply || ''); } finally { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); }
+        if (liveActive) setOrb('speaking', 'Speaking\u2026');
+        try { nativeBridge.speak(result.reply || ''); } finally {
+          window.ashVoiceMode = false;
+          if (liveActive && turnGen === liveGen) {
+            // Android bridge has no utterance-progress callback; the wait below
+            // is an internal timing estimate, never presented as synced state.
+            const estimate = Math.min(9000, Math.max(1200, (result.reply || '').length * 70));
+            liveScheduled = true; scheduleLiveTurn(turnGen, estimate);
+          } else if (!liveActive) setOrb('idle', 'ASH is ready');
+        }
       } else if (window.ashVoiceMode && 'speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(result.reply || '');
         const v = Number(window.ashTtsVolume);
         utterance.volume = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.8;
-        utterance.onend = () => { window.ashVoiceMode = false; setOrb('idle', 'ASH is ready'); };
+        const onSpeechEnd = () => {
+          window.ashVoiceMode = false;
+          if (liveActive && turnGen === liveGen) { liveScheduled = true; setOrb('listening', 'Listening\u2026'); scheduleLiveTurn(turnGen, 350); }
+          else if (!liveActive) setOrb('idle', 'ASH is ready');
+        };
+        utterance.onend = onSpeechEnd;
+        utterance.onerror = onSpeechEnd;
+        utterance.onboundary = () => { if (liveActive && turnGen === liveGen) setOrb('speaking', 'Speaking\u2026'); };
+        if (liveActive) { liveScheduled = true; setOrb('speaking', 'Speaking\u2026'); }
         speechSynthesis.speak(utterance);
-      } else window.ashVoiceMode = false;
+      } else {
+        window.ashVoiceMode = false;
+        if (liveActive && turnGen === liveGen) { liveScheduled = true; scheduleLiveTurn(turnGen, 400); }
+      }
     } catch (error) {
       addMessage('ash', 'Connection error: ' + error.message);
       setOrb('error', 'ASH could not respond');
+      if (liveActive) setLiveCaption('Connection error: ' + error.message);
     } finally {
       $('composer').classList.remove('busy');
       $('send').disabled = false;
@@ -856,6 +1010,7 @@ async function exportConversation() {
       if (voiceState && /Voice captured/.test(voiceState.textContent || '')) {
         setVoiceUi('idle', 'Voice idle');
       }
+      if (liveActive && turnGen === liveGen && !liveScheduled) scheduleLiveTurn(turnGen, 500);
       refresh();
     }
   });
@@ -903,42 +1058,216 @@ async function exportConversation() {
     setPanelsDialog(open);
     $('moreTab').setAttribute('aria-expanded', String(open));
   });
+  $('navMoreBtn')?.addEventListener('click', () => {
+    const overflow = $('navOverflow'); const btn = $('navMoreBtn');
+    if (!overflow || !btn) return;
+    overflow.hidden = !overflow.hidden;
+    btn.setAttribute('aria-expanded', String(!overflow.hidden));
+  });
   document.querySelectorAll('[data-screen]').forEach((button) => button.addEventListener('click', () => {
     closePanels();
+    const overflow = $('navOverflow');
+    if (overflow && !overflow.hidden) { overflow.hidden = true; $('navMoreBtn')?.setAttribute('aria-expanded', 'false'); }
     showScreen(button.dataset.screen);
   }));
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closePanels();
+    if (event.key !== 'Escape') return;
+    if (liveActive) stopLive();
+    else closePanels();
   });
   $('closePanels')?.addEventListener('click', closePanels);
-  $('voice').addEventListener('click', () => {
+  let liveActive = false, liveGen = 0, liveMuted = false, liveCaptionsOn = true;
+  let liveRecognition = null, liveTimer = null;
+
+  function setLiveCaption(text) {
+    const cap = $('liveCaption');
+    if (cap) cap.textContent = text || '';
+  }
+  function scheduleLiveTurn(gen, delay) {
+    window.clearTimeout(liveTimer);
+    liveTimer = window.setTimeout(() => {
+      if (liveActive && gen === liveGen && !liveMuted) startDictation(gen);
+    }, delay || 350);
+  }
+  function stopLiveAudio() {
+    try { if (liveRecognition) liveRecognition.abort(); } catch { /* already stopped */ }
+    liveRecognition = null;
+    if ('speechSynthesis' in window) { try { speechSynthesis.cancel(); } catch { /* nothing speaking */ } }
+    const nb = window.ASHNative;
+    if (nb && typeof nb.stopSpeaking === 'function') { try { nb.stopSpeaking(); } catch { /* bridge gone */ } }
+  }
+  function reducedMotionOn() {
+    return document.body.classList.contains('reduce-motion')
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+  function orbDeltaToDock() {
+    const dock = $('assistantOrb'); const orb = $('liveOrb');
+    if (!orb || !dock || reducedMotionOn()) return null;
+    const d = dock.getBoundingClientRect(); const l = orb.getBoundingClientRect();
+    if (!l.width) return null;
+    return {
+      dx: (d.left + d.width / 2) - (l.left + l.width / 2),
+      dy: (d.top + d.height / 2) - (l.top + l.height / 2),
+      sc: d.width / l.width,
+    };
+  }
+  function enterLive() {
+    if (liveActive || STATIC_PREVIEW) return;
+    if ($('composer').classList.contains('busy')) return;
+    liveActive = true; liveGen++; liveMuted = false;
+    $('liveMute')?.setAttribute('aria-pressed', 'false');
+    const layer = $('liveSession'); const chat = document.querySelector('main.chat');
+    layer.hidden = false;
+    chat.classList.add('live-mode');
+    document.querySelectorAll('main.chat > :not(.live-session)').forEach((el) => el.setAttribute('inert', ''));
+    document.querySelectorAll('aside.sidebar, nav.tabbar, main.workspace').forEach((el) => el.setAttribute('inert', ''));
+    requestAnimationFrame(() => layer.classList.add('on'));
+    const orb = $('liveOrb');
+    const delta = orbDeltaToDock();
+    if (orb && delta) {
+      orb.animate(
+        [{ transform: `translate(${delta.dx}px, ${delta.dy}px) scale(${delta.sc})` }, { transform: 'translate(0px, 0px) scale(1)' }],
+        { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' });
+    }
+    setLiveCaption('Live session \u2014 speak naturally.');
+    $('liveEnd')?.focus({ preventScroll: true });
+    startDictation(liveGen);
+  }
+  let liveExitFocus = null;
+  function stopLive() {
+    if (!liveActive) return;
+    liveActive = false; liveGen++;
+    window.clearTimeout(liveTimer);
+    stopLiveAudio();
+    window.ashVoiceMode = false;
+    const layer = $('liveSession'); const chat = document.querySelector('main.chat');
+    const orb = $('liveOrb');
+    const finish = () => {
+      layer.hidden = true; layer.classList.remove('on'); chat.classList.remove('live-mode');
+      document.querySelectorAll('main.chat > :not(.live-session)').forEach((el) => el.removeAttribute('inert'));
+      document.querySelectorAll('aside.sidebar, nav.tabbar, main.workspace').forEach((el) => el.removeAttribute('inert'));
+      const target = liveExitFocus || $('voice');
+      liveExitFocus = null;
+      target?.focus({ preventScroll: true });
+    };
+    const delta = !layer.hidden ? orbDeltaToDock() : null;
+    if (orb && delta) {
+      const anim = orb.animate(
+        [{ transform: 'translate(0px, 0px) scale(1)' }, { transform: `translate(${delta.dx}px, ${delta.dy}px) scale(${delta.sc})` }],
+        { duration: 420, easing: 'cubic-bezier(.5,0,.75,0)' });
+      anim.onfinish = finish;
+    } else finish();
+    setOrb('idle', 'ASH is ready');
+    setVoiceUi('idle', 'Voice idle');
+    $('voice').disabled = false;
+  }
+  function startDictation(gen) {
+    if (liveActive && gen !== liveGen) return;
     const nativeBridge = window.ASHNative;
     if (nativeBridge && typeof nativeBridge.startVoiceInput === 'function') {
-      window.ashVoiceMode = true; setOrb('listening', 'Listening…'); setVoiceUi('listening','Listening… speak now'); $('voice').disabled = true;
+      window.ashVoiceMode = true; setOrb('listening', 'Listening\u2026'); setVoiceUi('listening', 'Listening\u2026 speak now'); $('voice').disabled = true;
       const ok = nativeBridge.startVoiceInput();
-      if (!ok) { $('voice').disabled = false; window.ashVoiceMode = false; setOrb('error', 'Voice input unavailable'); setVoiceUi('idle','Voice input unavailable'); addMessage('ash', 'Voice input is unavailable. ASH uses your device/browser speech service; check microphone permission or type a message.'); }
+      if (!ok) {
+        $('voice').disabled = false; window.ashVoiceMode = false;
+        setOrb('error', 'Voice input unavailable'); setVoiceUi('idle', 'Voice input unavailable');
+        if (liveActive) setLiveCaption('Voice input is unavailable. Check microphone permission, or tap End to type instead.');
+        else addMessage('ash', 'Voice input is unavailable. ASH uses your device/browser speech service; check microphone permission or type a message.');
+      }
       return;
     }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) { setVoiceUi('idle','Voice unavailable in this browser (type instead)'); addMessage('ash', 'Voice input is not supported by this browser. You can still type a message.'); return; }
-    const recognition = new Recognition(); recognition.lang = navigator.language || 'en-US'; recognition.interimResults = false;
-    window.ashVoiceMode = true; setOrb('listening', 'Listening…'); setVoiceUi('listening','Listening… speak now'); $('voice').disabled = true;
-    recognition.onresult = (event) => { $('input').value = event.results[0][0].transcript; setVoiceUi('sent','Voice captured. Sending…'); $('composer').requestSubmit(); };
-    recognition.onerror = () => { window.ashVoiceMode = false; setOrb('error', 'Voice input failed'); setVoiceUi('idle','Voice input error'); addMessage('ash', 'Voice input failed. ASH uses your device/browser speech service; check microphone permission or type your message.'); };
-    recognition.onend = () => { $('voice').disabled = false; if (!$('composer').classList.contains('busy')) { setOrb('idle', 'ASH is ready'); if (($('voiceState')?.textContent||'').includes('Listening')) setVoiceUi('idle','Voice idle'); } };
-    try { recognition.start(); } catch { $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); setVoiceUi('idle','Voice input unavailable'); }
+    if (!Recognition) {
+      setVoiceUi('idle', 'Voice unavailable in this browser (type instead)');
+      if (liveActive) { setOrb('error', 'Voice unsupported'); setLiveCaption('Voice input is not supported by this browser.'); }
+      else addMessage('ash', 'Voice input is not supported by this browser. You can still type a message.');
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || 'en-US';
+    recognition.interimResults = liveActive;
+    liveRecognition = recognition;
+    window.ashVoiceMode = true; setOrb('listening', 'Listening\u2026'); setVoiceUi('listening', 'Listening\u2026 speak now'); $('voice').disabled = true;
+    recognition.onresult = (event) => {
+      if (liveActive && gen !== liveGen) return;
+      const result = event.results[0];
+      const transcript = result[0].transcript;
+      if (liveActive && !result.isFinal) { setLiveCaption(transcript); return; }
+      $('input').value = transcript;
+      if (liveActive) setLiveCaption(transcript);
+      setVoiceUi('sent', 'Voice captured. Sending\u2026'); $('composer').requestSubmit();
+    };
+    recognition.onerror = () => {
+      if (liveActive && gen !== liveGen) return;
+      window.ashVoiceMode = false; setOrb('error', 'Voice input failed'); setVoiceUi('idle', 'Voice input error');
+      if (liveActive) setLiveCaption('Voice input failed. Check microphone permission.');
+      else addMessage('ash', 'Voice input failed. ASH uses your device/browser speech service; check microphone permission or type your message.');
+    };
+    recognition.onend = () => {
+      $('voice').disabled = false;
+      if (liveRecognition === recognition) liveRecognition = null;
+      if (liveActive) {
+        if (gen === liveGen && !liveMuted && !$('composer').classList.contains('busy')) scheduleLiveTurn(gen, 350);
+        return;
+      }
+      if (!$('composer').classList.contains('busy')) { setOrb('idle', 'ASH is ready'); if (($('voiceState')?.textContent || '').includes('Listening')) setVoiceUi('idle', 'Voice idle'); }
+    };
+    try { recognition.start(); } catch {
+      $('voice').disabled = false; setOrb('error', 'Voice input unavailable'); setVoiceUi('idle', 'Voice input unavailable');
+      if (liveActive) setLiveCaption('Voice input unavailable.');
+    }
+  }
+  $('voice').addEventListener('click', () => { if (!liveActive) startDictation(undefined); });
+  $('assistantOrb')?.addEventListener('click', () => { if (!liveActive) enterLive(); });
+  $('liveOrb')?.addEventListener('click', () => {
+    if (!liveActive) return;
+    const state = $('assistantOrb')?.dataset.state;
+    if (state === 'speaking') {
+      stopLiveAudio(); liveGen++;
+      setOrb('interrupted', 'Interrupted'); setLiveCaption('');
+      scheduleLiveTurn(liveGen, 350);
+    } else if (state === 'error' || state === 'offline') {
+      liveGen++; startDictation(liveGen);
+    }
   });
+  $('liveEnd')?.addEventListener('click', stopLive);
+  $('liveKeyboard')?.addEventListener('click', () => { liveExitFocus = $('input'); stopLive(); });
+  $('liveMute')?.addEventListener('click', (event) => {
+    liveMuted = !liveMuted;
+    event.currentTarget.setAttribute('aria-pressed', String(liveMuted));
+    event.currentTarget.textContent = liveMuted ? 'Unmute' : 'Mute';
+    if (liveMuted) {
+      liveGen++; stopLiveAudio();
+      setOrb('idle', 'Muted'); setLiveCaption('Microphone muted.');
+    } else {
+      liveGen++; startDictation(liveGen);
+    }
+  });
+  $('liveCaptions')?.addEventListener('click', (event) => {
+    liveCaptionsOn = !liveCaptionsOn;
+    event.currentTarget.setAttribute('aria-pressed', String(liveCaptionsOn));
+    const cap = $('liveCaption');
+    if (cap) cap.hidden = !liveCaptionsOn;
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && liveActive) stopLive(); });
+
   // Called from the Android shell (ASHNative) with speech-recognition results.
   // Called by the Android shell when speech recognition fails or returns nothing.
   window.ashNativeVoiceError = (code) => {
     window.ashVoiceMode = false;
     $('voice').disabled = false;
+    if (liveActive) {
+      setOrb('error', 'Voice input unavailable');
+      setLiveCaption('Voice input unavailable. Check microphone permission.');
+      setVoiceUi('idle', 'Voice input unavailable');
+      return;
+    }
     setOrb('idle', 'ASH is ready');
     setVoiceUi('idle','Voice input unavailable');
   };
 
   window.ashNativeVoiceResult = (text, isFinal) => {
     if (typeof text !== 'string' || !text.trim()) return;
+    if (liveActive) setLiveCaption(text);
     $('input').value = text;
     if (isFinal) {
       $('voice').disabled = false;
@@ -1104,13 +1433,14 @@ async function exportConversation() {
     const sizeSelect = document.createElement('select'); sizeSelect.id = 'imageSize';
     const info = document.createElement('p'); info.className = 'note';
     info.setAttribute('role', 'status'); info.setAttribute('aria-live', 'polite');
-    const consentLabel = document.createElement('label'); consentLabel.className = 'image-consent';
+    const consentLabel = document.createElement('label'); consentLabel.className = 'image-consent sog-switch';
     const consent = document.createElement('input'); consent.type = 'checkbox'; consent.id = 'imageConfirm';
     const consentText = document.createElement('span');
     consentText.textContent = 'I approve sending this prompt to the selected provider and accept its displayed cost or quota use.';
-    consentLabel.append(consent, consentText);
+    const consentTrack = document.createElement('span'); consentTrack.className = 'sog-switch-track';
+    consentLabel.append(consent, consentTrack, consentText);
     const submit = document.createElement('button');
-    submit.type = 'submit'; submit.className = 'image-submit'; submit.textContent = 'Generate image';
+    submit.type = 'submit'; submit.className = 'image-submit sog-btn primary'; submit.textContent = 'Generate image';
     submit.disabled = true;
     const status = document.createElement('div'); status.className = 'note';
     status.id = 'imageStatus'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
@@ -1118,8 +1448,41 @@ async function exportConversation() {
     const preview = document.createElement('img');
     preview.id = 'imageResult'; preview.className = 'image-preview';
     preview.alt = 'Latest generated image'; preview.hidden = true;
-    form.append(promptLabel, prompt, providerLabel, providerSelect, sizeLabel,
-      sizeSelect, info, consentLabel, submit, status, preview);
+    const promptWrap = document.createElement('div'); promptWrap.className = 'image-promptbar';
+    promptWrap.append(prompt, submit);
+    const providerSeg = document.createElement('div'); providerSeg.className = 'segmented';
+    providerSeg.setAttribute('role', 'group'); providerSeg.setAttribute('aria-label', 'Image provider');
+    const sizeSeg = document.createElement('div'); sizeSeg.className = 'segmented';
+    sizeSeg.setAttribute('role', 'group'); sizeSeg.setAttribute('aria-label', 'Image size');
+    function syncSegmented(container, selectEl) {
+      [...container.children].forEach((btn, i) => {
+        const on = Boolean(selectEl.options[i]) && selectEl.value === selectEl.options[i].value;
+        btn.setAttribute('aria-pressed', String(on));
+      });
+    }
+    function buildSegmented(selectEl, container) {
+      const sig = [...selectEl.options].map((o) => `${o.value}:${o.disabled}:${o.textContent}`).join('|');
+      const many = selectEl.options.length > 5;
+      container.hidden = many;
+      selectEl.hidden = !many;
+      if (container.dataset.sig === sig) { syncSegmented(container, selectEl); return; }
+      container.dataset.sig = sig;
+      container.replaceChildren();
+      [...selectEl.options].forEach((opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'sog-btn seg-btn'; btn.textContent = opt.textContent;
+        btn.disabled = opt.disabled;
+        btn.addEventListener('click', () => {
+          selectEl.value = opt.value;
+          selectEl.dispatchEvent(new Event('change'));
+          syncSegmented(container, selectEl);
+        });
+        container.appendChild(btn);
+      });
+      syncSegmented(container, selectEl);
+    }
+    form.append(promptLabel, promptWrap, providerLabel, providerSelect, providerSeg, sizeLabel,
+      sizeSelect, sizeSeg, info, consentLabel, status, preview);
     box.appendChild(form);
 
     const historyHeading = document.createElement('h3');
@@ -1128,9 +1491,11 @@ async function exportConversation() {
     const gallery = document.createElement('div'); gallery.className = 'image-gallery';
     box.append(historyHeading, gallery);
 
-    const updateDetails = () => updateImageProviderDetails(
-      providerSelect, sizeSelect, info, consent, submit,
-    );
+    const updateDetails = () => {
+      updateImageProviderDetails(providerSelect, sizeSelect, info, consent, submit);
+      buildSegmented(providerSelect, providerSeg);
+      buildSegmented(sizeSelect, sizeSeg);
+    };
     providerSelect.addEventListener('change', updateDetails);
     consent.addEventListener('change', updateDetails);
     updateDetails();

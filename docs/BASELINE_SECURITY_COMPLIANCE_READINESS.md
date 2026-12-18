@@ -93,4 +93,6 @@ This section records work completed **after** the baseline, with test evidence. 
 - **SAGE review:** final milestone gate; requires read-only review access.
 - **Commit/push:** pending owner approval; changes remain uncommitted in the working tree.
 
-Test evidence at addendum time: `python -m pytest -q` → **561 passed**.
+- **Unified redesign + live session (2026-12-18):** SAGE-approved implementation of the unified design system (tokens, SVG icons, kit convergence, structured cards, single Settings, nav unification), the FLIP live-session orb experience with real-lifecycle states, and Owner Portal P0 read-only ledger views (separate loopback service; subscriptions/payouts remain gated). Test evidence: `python -m pytest -q` → **571 passed**.
+
+Test evidence at addendum time: `python -m pytest -q` → **571 passed**.

@@ -3,6 +3,9 @@
     *, *::before, *::after { animation: none !important;
       transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
+  /* Manual Reduce-motion setting mirrors the OS media query above. */
+  body.reduce-motion, html.reduce-motion body { animation: none !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important; }
   /* Static fallback: no backdrop filter, no motion, opaque controls. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .lg-glass { background: var(--surface); box-shadow: var(--shadow); }
@@ -110,3 +113,6 @@
     .tabbar { grid-template-columns: none; grid-auto-flow: column;
       grid-auto-columns: minmax(44px, 1fr); overflow-x: auto; }
   }
+
+/* Mobile sheet shows the shared nav overflow (Settings/Automation). */
+body.panels-open .nav-overflow { display: grid; }
