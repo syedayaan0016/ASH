@@ -27,15 +27,43 @@ ash = "ash:main"
 py-modules = ["ash", "dev"]
 
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["core*", "automation*", "providers*", "ash_ui*", "payments*", "frontend*", "owner_portal*"]
+where = "."
+include = ["core*", "automation*", "providers*", "ash_ui*", "payments*", "frontend*", "owner_portal*", "mcp_hub*", "collaboration*"]
 exclude = ["automation.proposals*"]
 
 [tool.setuptools.package-data]
 frontend = ["index.html", "manifest.json", "sw.js", "css/*.css", "js/*.js",
             "assets/icons/*.png", "assets/logo.svg"]
 automation = ["workforce/definitions.json"]
+mcp_hub = ["capabilities.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# ASH lint standard: rules that catch real bugs, security issues, and
+# deprecated APIs. Pure style/churn rules (import sorting, comprehensions,
+# pattern-matching simplifications) are deliberately excluded to avoid a
+# large refactor of existing code; they can be enabled later.
+select = [
+    "F",    # pyflakes — undefined names, unused imports
+    "E4",   # pycodestyle — module level import not at top
+    "E7",   # pycodestyle — statements
+    "E9",   # pycodestyle — runtime errors
+    "S",    # flake8-bandit — security issues
+    "BLE",  # flake8-blind-except / deprecated stdlib
+    "TRY",  # try/except semantics
+    "RUF",  # ruff-specific (unused noqa, mutable class attrs, etc.)
+]
+# Temporarily tolerated during transition; revisit before enabling.
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+# pytest uses assert idiomatically and imports mocks that appear unused.
+# Security tests deliberately exercise "insecure" patterns (path escape,
+# temp files) so bandit rules are noise there.
+"tests/**" = ["S", "F401"]

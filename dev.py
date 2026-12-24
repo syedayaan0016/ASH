@@ -171,6 +171,22 @@ def main():
         "--json", action="store_true", help="Print machine-readable JSON"
     )
 
+    lint_parser = subparsers.add_parser(
+        "lint", help="Run ruff static analysis on the ASH source tree"
+    )
+    lint_parser.add_argument(
+        "--fix", action="store_true",
+        help="Auto-fix lint violations where safe to do so",
+    )
+    lint_parser.add_argument(
+        "--format-check", action="store_true",
+        help="Also run ruff format --check (no changes)",
+    )
+    lint_parser.add_argument(
+        "paths", nargs="*", default=["."],
+        help="Files or directories to lint (default: whole tree)",
+    )
+
     apply_parser = subparsers.add_parser(
         "apply", help="Apply an approved proposal to its project target"
     )
@@ -290,6 +306,33 @@ def main():
             print(f"Jobs: {len(data['jobs'])}  Tasks: {len(data['tasks'])}  Workers: {len(data['workers'])}")
             print("Available providers:", ", ".join(data["available_providers"]) or "(none)")
         return
+
+    if args.command == "lint":
+        import shutil
+        import subprocess
+
+        ruff = shutil.which("ruff")
+        if ruff is None:
+            print("ruff not found on PATH; install ruff to use `dev.py lint`")
+            return 1
+        cmd = [ruff, "check"]
+        if args.fix:
+            cmd.append("--fix")
+        cmd.extend(args.paths)
+        print(f"Running: {' '.join(cmd)}")
+        result = subprocess.run(cmd)
+        if result.returncode != 0:
+            print(f"ruff check failed (exit {result.returncode})")
+            return result.returncode
+        if args.format_check:
+            fmt = [ruff, "format", "--check"] + list(args.paths)
+            print(f"Running: {' '.join(fmt)}")
+            result = subprocess.run(fmt)
+            if result.returncode != 0:
+                print(f"ruff format --check failed (exit {result.returncode})")
+                return result.returncode
+        print("ruff: no issues found")
+        return 0
 
     if args.command == "apply":
         result = apply_approved_proposal(args.proposal)

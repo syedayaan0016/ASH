@@ -126,7 +126,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
         if provider not in PROVIDERS:
             self._reply(404, "unknown provider")
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self._reply(400, "invalid body size")
+            return
         if length <= 0 or length > MAX_BODY:
             self._reply(400, "invalid body size")
             return

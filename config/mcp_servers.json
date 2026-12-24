@@ -1,0 +1,175 @@
+{
+  "_comment": "Local MCP servers on this phone. Credentials are never stored here: header values reference environment variables, expanded at request time. Set ANTIGEM_DEVICE_ID for the AntiGem local servers. Loopback hosts are always allowed; remote hosts must be listed in allowed_hosts.",
+  "allowed_hosts": ["mcp.context7.com", "api.githubcopilot.com", "stitch.googleapis.com"],
+  "servers": {
+    "browser_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/browser",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "automation",
+      "description": "In-app browser: open pages, click, fill forms, screenshots, console and network logs."
+    },
+    "notes_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/notes",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "automation",
+      "description": "The user's notes and to-do lists."
+    },
+    "terminal_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/terminal",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "automation",
+      "description": "In-app terminal sessions."
+    },
+    "jarvis_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/jarvis",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "automation",
+      "description": "AntiGem app control, chats, tasks and teams."
+    },
+    "language_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/language",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "",
+      "description": "AntiGem interface languages."
+    },
+    "theme_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/theme",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "",
+      "description": "AntiGem colour themes."
+    },
+    "custom_plugin_developer_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/extension_developer",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "development",
+      "description": "Develop, test and install AntiGem webview extensions."
+    },
+    "mini_app_developer_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/mini_app_developer",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "development",
+      "description": "Build, run and install AntiGem mini apps."
+    },
+    "android_automation_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8767/android",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "development",
+      "description": "Phone-level Android automation."
+    },
+    "extension_android-dev": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=android-dev",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "development",
+      "description": "Android app development: Kotlin/Java with Jetpack Compose, Flutter and React Native."
+    },
+    "rea": {
+      "transport": "stdio",
+      "command": ["/data/data/ai.antigem/files/usr/bin/rea-mcp"],
+      "env": {"REA_MODE": "lazy", "REA_GROUPS": "core,android,flutter,device,native,javascript,unity,debug"},
+      "studio": "development",
+      "description": "REA reverse-engineering and code analysis."
+    },
+    "google_flow_mcp": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=google-flow",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "DeepX Google Flow Studio: image and video generation."
+    },
+    "extension_2d-video-editing-studio": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=2d-video-editing-studio",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "2D explainer production, voiceover, video assembly."
+    },
+    "extension_clippolish": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=clippolish",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "Clip polishing, captions and post-production."
+    },
+    "extension_blender-forge": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=blender-forge",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "3D modelling and animation."
+    },
+    "extension_deepdoc": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=deepdoc",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "Long document analysis."
+    },
+    "extension_trendy-3d-animation": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=trendy-3d-animation",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "creative",
+      "description": "Trendy 3D animation."
+    },
+    "extension_youtube-automation": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=youtube-automation",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "social",
+      "description": "YouTube Studio upload, SEO, thumbnails and analytics."
+    },
+    "extension_instagram-automation": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=instagram-automation",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "social",
+      "description": "Instagram content workflows."
+    },
+    "extension_facebook-automation": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=facebook-automation",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "social",
+      "description": "Facebook automation and SEO."
+    },
+    "extension_meta-suite-automation": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8867/mcp?extension=meta-suite-automation",
+      "headers": {"X-Device-Id": "${ANTIGEM_DEVICE_ID}"},
+      "studio": "social",
+      "description": "Meta Suite page management."
+    },
+    "context7": {
+      "transport": "http",
+      "url": "https://mcp.context7.com/mcp",
+      "studio": "automation",
+      "description": "Up-to-date, version-specific library documentation for AI agents (read-only). Optional CONTEXT7_API_KEY header for higher rate limits."
+    },
+    "github-mcp-server": {
+      "transport": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {"Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"},
+      "studio": "development",
+      "enabled": false,
+      "description": "GitHub platform: repos, issues, PRs, workflows, security findings. Disabled by default; enable only after setting GITHUB_PERSONAL_ACCESS_TOKEN. Defaults to read-only; write/publish/payment tools require explicit per-step approval."
+    },
+    "stitch": {
+      "transport": "http",
+      "url": "https://stitch.googleapis.com/mcp",
+      "headers": {"X-Goog-Api-Key": "${STITCH_API_KEY}"},
+      "studio": "development",
+      "enabled": false,
+      "description": "Stitch UI design generation (needs a Google Stitch API key)."
+    }
+  }
+}

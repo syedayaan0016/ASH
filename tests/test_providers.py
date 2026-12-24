@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import pytest
+
 import providers.llm as pl
 
 
@@ -230,3 +232,95 @@ def test_transient_provider_errors_do_cooldown(monkeypatch, tmp_path):
         assert router.chat([{"role": "user", "content": "hi"}]) == "ok"
         remaining = router.cooldowns["p1"] - router._now()
         assert expected - 2 <= remaining <= expected
+
+class _FakeJSONResponse:
+    def __init__(self, data):
+        self._data = data
+
+    def json(self):
+        return self._data
+
+
+def _groq_with_response(monkeypatch, data):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(
+        pl, "_request_with_retry", lambda *args, **kwargs: _FakeJSONResponse(data)
+    )
+    return pl.GroqProvider()
+
+
+def _completion(message, finish_reason="stop"):
+    return {
+        "choices": [{"message": message, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+
+
+MSGS = [{"role": "user", "content": "hi"}]
+
+
+def test_openai_compatible_returns_visible_content_with_reasoning(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": " ASH_OK ", "reasoning": "hidden chain"},
+    ))
+    assert provider.chat(MSGS) == "ASH_OK"
+
+
+def test_openai_compatible_truncated_reasoning_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": "", "reasoning": "hidden chain"},
+        finish_reason="length",
+    ))
+    with pytest.raises(pl.ProviderError) as info:
+        provider.chat(MSGS, max_tokens=16)
+    message = str(info.value)
+    assert "truncated" in message
+    assert "hidden reasoning" in message
+    assert "max_tokens=16" in message
+    assert "hidden chain" not in message
+
+
+def test_openai_compatible_reasoning_only_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": "", "reasoning": "hidden chain"},
+    ))
+    with pytest.raises(pl.ProviderError, match="only hidden reasoning"):
+        provider.chat(MSGS)
+
+
+def test_openai_compatible_plain_empty_response_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": ""},
+    ))
+    with pytest.raises(pl.ProviderError, match="empty response"):
+        provider.chat(MSGS)
+
+
+def test_openai_compatible_refusal_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": "", "refusal": "I can't help with that"},
+    ))
+    with pytest.raises(pl.ProviderError, match="refused"):
+        provider.chat(MSGS)
+
+
+def test_openai_compatible_no_choices_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, {"choices": []})
+    with pytest.raises(pl.ProviderError, match="no choices"):
+        provider.chat(MSGS)
+
+
+def test_openai_compatible_content_filter_is_reported(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": ""}, finish_reason="content_filter",
+    ))
+    with pytest.raises(pl.ProviderError, match="content filter"):
+        provider.chat(MSGS)
+
+
+def test_openai_compatible_keeps_finish_reason_in_generic_empty(monkeypatch):
+    provider = _groq_with_response(monkeypatch, _completion(
+        {"role": "assistant", "content": ""}, finish_reason="stop",
+    ))
+    with pytest.raises(pl.ProviderError, match=r"empty response \(finish_reason=stop\)"):
+        provider.chat(MSGS)

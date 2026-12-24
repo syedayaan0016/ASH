@@ -156,7 +156,14 @@ def fetch_order(order_id):
         raise gateway.PaymentError("razorpay: invalid order response") from error
 
 
+_PAYMENT_ID_RE = re.compile(r"pay_[A-Za-z0-9_]+")
+
+
 def fetch_payment(payment_id):
+    # The id is interpolated into the API URL: reject anything that could
+    # traverse to another Razorpay endpoint with the merchant credentials.
+    if not isinstance(payment_id, str) or not _PAYMENT_ID_RE.fullmatch(payment_id):
+        raise gateway.PaymentError("razorpay: invalid payment id")
     key_id, key_secret = credentials()
     response = _request(
         "GET", f"{PAYMENTS_API}/{payment_id}",

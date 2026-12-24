@@ -121,6 +121,22 @@ cache back to the previous `ash-beta-shell-*` name.
   keyboard opens; screens animate in with a 180 ms transform/opacity and
   respect `prefers-reduced-motion`.
 
+## 2026-12-18d — Chat intelligence layer
+
+- Messages render safe markdown (headings, lists, inline code, `http(s)` links)
+  as DOM text nodes; fenced code blocks get a Copy control. Model output is
+  never assigned as HTML.
+- Each message has a Copy action; the latest reply offers Regenerate and a
+  failed turn offers Retry. A typing row covers the loading state and Stop
+  aborts the in-flight request.
+- The header search filters the conversation; text-file attachments appear as
+  removable chips and are capped (8 KB per file, 12 KB total) below the 16 KB
+  server request limit.
+- Settings shows a read-only Intelligence & Infrastructure card (providers,
+  privacy, cooldown, latency, requests today, local model, RAM budget) from
+  `/api/infra/status` and `/api/capabilities`. The Agents screen shows the
+  workforce roster with each role's tools (permissions) and context scope.
+
 ## 2026-12-13c — Image workspace and local history
 
 - Images is a first-class desktop and mobile screen; mobile "More" retains

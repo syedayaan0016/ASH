@@ -133,3 +133,35 @@ def test_logout_invalidates_session(running):
     assert status == 302
     status, _, _ = request(running, "GET", "/api/summary", headers=headers)
     assert status == 401
+
+
+def test_login_is_rate_limited_after_repeated_failures(running):
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    for _ in range(portal.LOGIN_MAX_ATTEMPTS):
+        status, _, _ = request(running, "POST", "/login",
+                              body=urlencode({"token": "wrong"}), headers=form)
+        assert status == 302
+    status, _, body = request(running, "POST", "/login",
+                             body=urlencode({"token": TOKEN}), headers=form)
+    assert status == 429
+    assert b"Too many attempts" in body
+
+
+def test_cross_site_post_is_rejected(running):
+    status, _, _ = request(
+        running, "POST", "/login", body=urlencode({"token": TOKEN}),
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "Origin": "http://evil.example"},
+    )
+    assert status == 403
+
+
+def test_https_tunnel_origin_is_accepted(running):
+    status, headers, _ = request(
+        running, "POST", "/login", body=urlencode({"token": TOKEN}),
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "Origin": "https://ash.example.com",
+                 "Host": "ash.example.com"},
+    )
+    assert status == 302
+    assert "ash_owner_session=" in headers.get("Set-Cookie", "")

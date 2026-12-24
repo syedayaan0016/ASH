@@ -23,11 +23,12 @@ original long-term vision and `ASH_0.3_ROADMAP.md` for the 0.3 milestone plan.
 - **Tasks:** `automation/task_manager.py` — file-locked state, atomic claim, heartbeat, stale-task recovery, desired-vs-actual status reporting.
 - **Workers:** `automation/background_dev.py` — explicit lifecycle states, owner nonce + `/proc` start-time identity, CAS orphan recovery with exact task/job linkage, shutdown budgets and reaper-confirmed thread release.
 - **Proposals:** generated code is written only under `automation/proposals/`, syntax-checked, approved explicitly, and applied with a timestamped `.bak` before atomic replace.
-- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, temporary chat history, memory controls/search, live agent/task/job views, and proposal review. API data is never cached; the app shell is available offline. A native Android shell (`android/`) adds system speech recognition and text-to-speech.
+- **Interface:** `python ash.py ui` serves a local Liquid Glass **beta** PWA with state-driven assistant orb, voice input/output when browser APIs are available, saved multi-conversation history (open/new/rename/delete), markdown replies with code copy, regenerate/retry/stop, in-conversation search, bounded text-file attachments, memory controls/search, live agent/task/job views, a workforce roster, and proposal review. API data is never cached; the app shell is available offline. A native Android shell (`android/`) adds system speech recognition and text-to-speech.
 - **Developer CLI:** `dev.py run|orchestrate|status|jobs|providers|state|apply|recover|payments|demo`.
 - **Payments (optional):** `payments/` — hosted Stripe/Razorpay checkout (no card data ever touches ASH), HMAC-verified webhooks, idempotent privacy-minimal ledger, loopback-only receiver, test keys enforced until `ASH_PAYMENTS_LIVE=1`. See `docs/PAYMENTS.md`.
 - **Orchestration:** `automation/orchestrator.py` plans a task, drafts steps in parallel (bounded workers), optionally reviews each proposal and queues everything for human approval.
-- **Tests:** `python -m pytest -q` — 609 passing, 3 skipped (mocked providers; no live provider calls unless ASH_LIVE_TESTS=1).
+- **MCP integrations:** `mcp_hub/` discovers Model Context Protocol servers over HTTP/SSE and stdio, routes natural-language requests to really discovered tools, plans dependency-aware workflows, gates writes/publishing/payments/deletion on explicit approval, screens untrusted output for prompt injection, and records verifiable results. Four studios (Development, Creative, Social, Automation) show the connected AntiGem plugins. See [`docs/MCP_INTEGRATION.md`](docs/MCP_INTEGRATION.md).
+- **Tests:** `python -m pytest -q` — 748 passing, 3 skipped (mocked providers; no live provider calls unless ASH_LIVE_TESTS=1).
 
 ## Quick start
 
@@ -38,6 +39,7 @@ python ash.py chat                # chat with ASH
 python ash.py demo                # offline scripted capability demo
 python ash.py status              # provider and state summary
 python ash.py ui                  # local Liquid Glass web interface
+python -m mcp_hub.cli status       # MCP servers, studios and discovered tools
 python dev.py state --json        # machine-readable ASH state
 python -m pytest -q               # full test suite
 ```
@@ -50,7 +52,7 @@ on the device can reach loopback. Do not bind it to a LAN address. See
 ## Architecture overview
 
 ```
-core/           assistant, context, conversation, memory, relevance, voice
+core/           assistant, context, conversation, conversation_store, memory, relevance, voice
 providers/      llm routing, provider adapters, failure contracts
 automation/     planner, task manager, worker lifecycle, approval, safety,
                 proposal codegen, test engine, recovery

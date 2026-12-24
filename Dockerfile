@@ -32,12 +32,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY --from=builder /usr/local /usr/local
 
+# Non-root user for the UI (it binds loopback port 8765, no privileged ports).
+# The user must exist before COPY --chown can resolve it.
+RUN useradd --create-home --shell /bin/bash ash && \
+    chown ash:ash /ash
 # Application source (credentials are NOT copied; provide them via --env-file).
 COPY --chown=ash:ash . /ash
-
-# Non-root user for the UI (it binds loopback port 8765, no privileged ports).
-RUN useradd --create-home --shell /bin/bash ash && \
-    chown -R ash:ash /ash
 USER ash
 
 EXPOSE 8765

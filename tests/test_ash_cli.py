@@ -123,3 +123,24 @@ def test_ui_daemon_stop_dispatch(monkeypatch, capsys):
     )
     assert ash.main(["ui", "--stop", "--host", "127.0.0.1", "--port", "8765"]) == 0
     assert "stopped" in capsys.readouterr().out
+
+
+def test_ui_reports_busy_port_without_traceback(monkeypatch, capsys):
+    def busy(host, port):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setattr("ash_ui.server.create_server", busy)
+    assert ash.main(["ui", "--port", "9000"]) == 2
+    err = capsys.readouterr().err
+    assert "could not start" in err.lower()
+    assert "Address already in use" in err
+    assert "Traceback" not in err
+
+
+def test_ui_reports_invalid_bind_address(monkeypatch, capsys):
+    def invalid(host, port):
+        raise ValueError("ASH only binds to loopback")
+
+    monkeypatch.setattr("ash_ui.server.create_server", invalid)
+    assert ash.main(["ui", "--host", "0.0.0.0", "--port", "9000"]) == 2
+    assert "ASH only binds to loopback" in capsys.readouterr().err

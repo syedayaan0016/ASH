@@ -40,6 +40,7 @@
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M17.5 11h.01M7.5 15h9" stroke-linecap="round"/></symbol>
     <symbol id="i-captions" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M7 15.5h7M14 12h3"/></symbol>
+    <symbol id="i-attach" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-7.6 7.6a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.5-2.5l7.3-7.3"/></symbol>
   </svg>
   <div class="lg-backdrop one"></div>
   <div class="lg-backdrop two"></div>
@@ -68,13 +69,12 @@
         <button data-screen="memory" aria-label="Memory"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg> <span>Memory</span></button>
         <button data-screen="agents" aria-label="Agents"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg> <span>Agents</span></button>
         <button data-screen="tasks" aria-label="Tasks"><svg class="ic" aria-hidden="true"><use href="#i-tasks"/></svg> <span>Tasks</span></button>
+        <button data-screen="repositories" aria-label="Repository intelligence"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg> <span>Repositories</span></button>
         <button data-screen="images" aria-label="Image studio"><svg class="ic" aria-hidden="true"><use href="#i-images"/></svg> <span>Images</span></button>
+        <button data-screen="settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> <span>Settings</span></button>
+        <button data-screen="automation" aria-label="Automation"><svg class="ic" aria-hidden="true"><use href="#i-automation"/></svg> <span>Automation</span></button>
+        <button data-screen="integrations" aria-label="MCP integrations"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg> <span>Integrations</span></button>
         <button data-screen="about" aria-label="About, privacy and legal"><svg class="ic" aria-hidden="true"><use href="#i-about"/></svg> <span>About &amp; Privacy</span></button>
-        <div class="nav-overflow" id="navOverflow" hidden>
-          <button data-screen="automation" aria-label="Automation"><svg class="ic" aria-hidden="true"><use href="#i-automation"/></svg> <span>Automation</span></button>
-          <button data-screen="settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> <span>Settings</span></button>
-        </div>
-        <button type="button" id="navMoreBtn" aria-expanded="false" aria-controls="navOverflow"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg> <span>More</span></button>
       </nav>
 
       <details class="lg-panel" id="panelSystem" open>
@@ -89,6 +89,7 @@
         <summary>Agent activity</summary>
         <div class="lg-card" id="agentActivity" aria-live="polite">Idle · ready for tasks</div>
         <div class="lg-progress" aria-hidden="true"><div class="lg-progress-fill" id="taskProgress"></div></div>
+        <div class="note" id="taskProgressLabel" aria-live="polite"></div>
       </details>
 
       <details class="lg-panel" id="panelTrace" open>
@@ -141,8 +142,24 @@
     <main class="glass chat">
       <div class="chat-header">
         <div><h2>Conversation <span class="version" id="version"></span></h2></div>
-        <button id="refresh" class="ghost lg-glass">Refresh status</button>
+        <div class="chat-tools">
+          <div class="chat-search">
+            <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="chatSearch" type="search" placeholder="Search conversation…" aria-label="Search this conversation" autocomplete="off">
+            <span id="chatSearchStatus" class="chat-search-status" aria-live="polite"></span>
+          </div>
+          <button id="chatHistory" class="ghost lg-glass" aria-expanded="false" aria-controls="conversationPanel">History</button>
+          <button id="refresh" class="ghost lg-glass">Refresh status</button>
+        </div>
       </div>
+      <section id="conversationPanel" class="conversation-panel" hidden aria-label="Conversation history">
+        <div class="conversation-head">
+          <h3>Conversations</h3>
+          <button type="button" id="newConversation" class="sog-btn primary">New conversation</button>
+          <button type="button" id="closeConversations" class="sog-btn">Close</button>
+        </div>
+        <div id="conversationList" class="conversation-list" aria-live="polite"></div>
+      </section>
       <div class="why">
         <div class="diff-card"><b>LOCAL FIRST</b><span>Interface runs on your device. No cloud needed to open it.</span></div>
         <div class="diff-card"><b>MEMORY YOU OWN</b><span>Promote, update or delete anything you teach ASH.</span></div>
@@ -154,6 +171,7 @@
           <div class="activity-strip" id="homeActivity" aria-label="Activity"></div>
           <h3>System</h3><div id="homeStatusSystem"></div>
           <h3>Agent activity</h3><div id="homeStatusAgent"></div>
+          <h3>Recent runs</h3><div id="homeRuns" class="run-list" aria-live="polite"></div>
           <h3>Thought trace</h3><div id="homeStatusTrace"></div>
           <h3>Provider pulse</h3><div id="homeStatusPulse"></div>
         </div>
@@ -178,9 +196,13 @@
         </div>
         <div id="chatActionFeedback" class="sog-feedback" aria-live="polite" style="width:100%"></div>
       </div>
+      <div id="attachments" class="attach-chips" aria-live="polite" hidden></div>
       <form class="composer lg-glass" id="composer">
+        <button type="button" id="attach" class="attach-button" aria-label="Attach a text file"><svg class="ic" aria-hidden="true"><use href="#i-attach"/></svg></button>
+        <input id="attachInput" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.log,.py,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yml,.yaml,.toml,.ini,.sql,.sh,.png,.jpg,.jpeg,.gif,.webp">
         <button type="button" id="voice" class="voice-button" aria-label="Start voice input"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button>
         <input id="input" aria-label="Message ASH" autocomplete="off" placeholder="Message ASH…" maxlength="2000">
+        <button type="button" id="stop" class="stop-button" hidden aria-label="Stop generating">Stop</button>
         <button type="submit" id="send">Send</button>
       </form>
       <div id="liveSession" class="live-session" hidden>
@@ -210,8 +232,11 @@
     <button data-screen="memory" aria-label="Memory"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg><small>Memory</small></button>
     <button data-screen="agents" aria-label="Agents"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg><small>Agents</small></button>
     <button data-screen="tasks" aria-label="Tasks"><svg class="ic" aria-hidden="true"><use href="#i-tasks"/></svg><small>Tasks</small></button>
+    <button data-screen="repositories" aria-label="Repository intelligence"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><small>Repos</small></button>
     <button data-screen="images" aria-label="Image studio"><svg class="ic" aria-hidden="true"><use href="#i-images"/></svg><small>Images</small></button>
-    <button data-screen="about" aria-label="About and privacy"><svg class="ic" aria-hidden="true"><use href="#i-about"/></svg><small>About</small></button>
+    <button data-screen="settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><small>Settings</small></button>
+    <button data-screen="automation" aria-label="Automation"><svg class="ic" aria-hidden="true"><use href="#i-automation"/></svg><small>Automation</small></button>
+    <button data-screen="integrations" aria-label="MCP integrations"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg><small>MCP</small></button>
     <button id="moreTab" type="button" aria-label="More panels" aria-expanded="false" aria-controls="sidebar"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg><small>More</small></button>
   </nav>
 

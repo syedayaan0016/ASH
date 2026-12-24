@@ -34,10 +34,20 @@ logical; there is no microservices deployment.
 - `automation/state/llm_cooldowns.json` — provider cooldown expiry
 - `automation/state/provider_quota.json` — per-provider usage and quota (override with `ASH_QUOTA_FILE`)
 - `memory/profile.json` — user-controlled memory (gitignored)
-- `memory/chat.json` — conversation history (gitignored)
+- `memory/chat.json` — active conversation context used by the assistant (gitignored)
+- `memory/conversations/<id>.json` — saved conversations; `active.json` points at the active one (gitignored, 0600 files in a 0700 directory)
 
 All runtime state is gitignored. Tests isolate these paths per test and never
 mutate the real files.
+
+Conversation locking: the UI server, the assistant memory functions and
+`core/conversation_store.py` share one in-process lock
+(`core/state_lock.py`) around a chat turn and any conversation switch. This is
+a thread lock, not a cross-process file lock: a CLI or voice session in another
+process can still interleave with a UI turn (a known limitation; the archive
+merge is designed to be non-destructive in that case). Two browser tabs share
+the server's single active conversation, so the last action wins; the History
+panel re-reads the server state.
 
 ## Extension points
 

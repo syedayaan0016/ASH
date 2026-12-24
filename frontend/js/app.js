@@ -5,7 +5,8 @@ async function clearSavedConversation() {
   });
   sessionStorage.removeItem('ash-conversation');
   $('messages').replaceChildren();
-  addMessage('ash', 'Saved conversation history and this tab were cleared.');
+  if (typeof resetAttachments === 'function') resetAttachments();
+  addMessage('ash', 'Current conversation and this tab were cleared. Other saved conversations are kept.');
 }
 
 async function exportConversation() {
@@ -58,6 +59,9 @@ async function exportConversation() {
   // Static preview mode: no injected backend token (e.g. Cloudflare Pages static hosting).
   // This prevents misleading "live/private/local" behavior when no ASH backend exists.
   const STATIC_PREVIEW = !ASH_TOKEN || ASH_TOKEN === '__ASH_TOKEN__' || !IS_LOOPBACK_HOST;
+  // Streaming is opt-in (deployment sets window.ASH_STREAMING = true before
+  // this script runs); default OFF keeps the plain /api/chat flow unchanged.
+  if (typeof window.ASH_STREAMING !== 'boolean') window.ASH_STREAMING = false;
 
   function previewNotice() {
     return 'Static UI preview: the local ASH backend is unavailable on this host. Run ASH locally for live features.';
@@ -121,6 +125,7 @@ async function exportConversation() {
   // and nested values render inside a JSON <details>, so no field that the old
   // JSON dump showed can silently disappear.
   const CARD_FIELDS = {
+    agents: ['specialization', 'capabilities', 'description', 'permissions', 'progress', 'tools', 'context_scope', 'required_providers', 'harnesses', 'version', 'license'],
     workers: ['state', 'title', 'started_at', 'finished_at', 'thread_alive'],
     tasks: ['status', 'title', 'description', 'created_at', 'updated_at'],
     jobs: ['status', 'desired_status', 'title', 'created_at', 'updated_at', 'error'],
@@ -184,6 +189,195 @@ async function exportConversation() {
   function sogBtn(label, cls) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'sog-btn ' + (cls || ''); b.textContent = label; return b;
+  }
+
+  // Workforce run presentation: real status labels and step progress only.
+  function runStatusLabel(status) {
+    const s = String(status || 'unknown').toLowerCase();
+    if (['completed', 'complete', 'ok', 'done', 'success', 'succeeded'].includes(s)) return 'Completed';
+    if (['running', 'in_progress', 'active'].includes(s)) return 'Running';
+    if (['failed', 'error'].includes(s)) return 'Failed';
+    if (['pending', 'queued'].includes(s)) return 'Queued';
+    if (['cancelled', 'canceled', 'stopped'].includes(s)) return 'Cancelled';
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Unknown';
+  }
+  function runStatusTone(status) {
+    const s = String(status || '').toLowerCase();
+    if (['completed', 'complete', 'ok', 'done', 'success', 'succeeded'].includes(s)) return 'good';
+    if (['failed', 'error'].includes(s)) return 'bad';
+    if (['running', 'in_progress', 'active'].includes(s)) return 'active';
+    return '';
+  }
+  function formatRunTime(value) {
+    if (value === null || value === undefined || value === '') return '';
+    let date;
+    if (typeof value === 'number') date = new Date(value < 1e12 ? value * 1000 : value);
+    else if (/^\d+(\.\d+)?$/.test(String(value))) date = new Date(Number(value) * 1000);
+    else date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  }
+  function runProgress(run) {
+    const total = Math.max(0, Number(run && run.steps_total) || 0);
+    const done = Math.min(total, Math.max(0, Number(run && run.steps_done) || 0));
+    return { total, done, percent: total ? Math.round((done * 100) / total) : 0 };
+  }
+  function runMetaText(run) {
+    const progress = runProgress(run);
+    const parts = [`${progress.done}/${progress.total} steps completed`];
+    const failed = Number(run && run.steps_failed) || 0;
+    const active = Number(run && run.steps_active) || 0;
+    if (failed) parts.push(`${failed} failed`);
+    if (active) parts.push(`${active} active`);
+    const when = formatRunTime(run && run.updated_at);
+    if (when) parts.push(when);
+    return parts.join(' \u00b7 ');
+  }
+  function runProgressBar(run) {
+    const progress = runProgress(run);
+    const track = document.createElement('div');
+    track.className = 'run-track';
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', String(progress.total || 0));
+    track.setAttribute('aria-valuenow', String(progress.done));
+    track.setAttribute('aria-label', 'Run steps completed');
+    const fill = document.createElement('div');
+    fill.className = 'run-fill' + (progress.percent >= 100 ? ' complete' : '');
+    fill.style.width = progress.percent + '%';
+    track.appendChild(fill);
+    return track;
+  }
+
+  function renderRecentRuns(runs) {
+    const box = $('homeRuns');
+    if (!box) return;
+    box.replaceChildren();
+    const list = Array.isArray(runs) ? runs.slice(0, 5) : [];
+    if (!list.length) {
+      const empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = 'No recorded runs yet.';
+      box.appendChild(empty);
+      return;
+    }
+    list.forEach((run) => {
+      const row = document.createElement('div');
+      row.className = 'run-row';
+      const head = document.createElement('div');
+      head.className = 'run-head';
+      const title = document.createElement('b');
+      title.textContent = run.title || run.id || 'Run';
+      const badge = document.createElement('span');
+      badge.className = 'badge run-status ' + runStatusTone(run.status);
+      badge.textContent = runStatusLabel(run.status);
+      head.append(title, badge);
+      row.appendChild(head);
+      row.appendChild(runProgressBar(run));
+      const meta = document.createElement('small');
+      meta.className = 'run-meta';
+      meta.textContent = runMetaText(run);
+      row.appendChild(meta);
+      box.appendChild(row);
+    });
+  }
+
+  function runCard(run) {
+    const node = document.createElement('article');
+    node.className = 'data-card run-card';
+    const head = document.createElement('div');
+    head.className = 'run-head';
+    const heading = document.createElement('h3');
+    heading.textContent = run.title || run.id || 'Run';
+    const badge = document.createElement('span');
+    badge.className = 'badge run-status ' + runStatusTone(run.status);
+    badge.textContent = runStatusLabel(run.status);
+    head.append(heading, badge);
+    node.appendChild(head);
+    node.appendChild(runProgressBar(run));
+    const meta = document.createElement('small');
+    meta.className = 'run-meta';
+    meta.textContent = runMetaText(run);
+    node.appendChild(meta);
+    if (run.id) {
+      const btn = sogBtn('View run details');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const detail = await api('/api/agents/run?id=' + encodeURIComponent(run.id));
+          node.appendChild(renderRunDetail(detail.run || detail));
+          btn.remove();
+        } catch (error) {
+          btn.disabled = false;
+          const failure = document.createElement('small');
+          failure.className = 'run-reason';
+          failure.textContent = error.message;
+          node.appendChild(failure);
+        }
+      });
+      node.appendChild(btn);
+    }
+    return node;
+  }
+
+  function renderRunDetail(detail) {
+    const wrap = document.createElement('div');
+    wrap.className = 'run-detail';
+    const head = document.createElement('div');
+    head.className = 'run-head';
+    const title = document.createElement('h3');
+    title.textContent = detail.title || detail.id || 'Run';
+    const badge = document.createElement('span');
+    badge.className = 'badge run-status ' + runStatusTone(detail.status);
+    badge.textContent = runStatusLabel(detail.status);
+    head.append(title, badge);
+    wrap.appendChild(head);
+    const counts = document.createElement('small');
+    counts.className = 'run-meta';
+    const when = formatRunTime(detail.updated_at || detail.created_at);
+    counts.textContent = `${Number(detail.steps_done) || 0}/${Number(detail.steps_total) || 0} completed`
+      + ` \u00b7 ${Number(detail.steps_failed) || 0} failed`
+      + ` \u00b7 ${Number(detail.steps_active) || 0} active`
+      + (when ? ` \u00b7 ${when}` : '');
+    wrap.appendChild(counts);
+    const steps = Array.isArray(detail.steps) ? detail.steps : [];
+    steps.forEach((step) => {
+      const row = document.createElement('div');
+      row.className = 'run-step';
+      const head = document.createElement('div');
+      head.className = 'run-step-head';
+      const name = document.createElement('b');
+      name.textContent = step.id || 'step';
+      const badge = document.createElement('span');
+      badge.className = 'badge run-status ' + runStatusTone(step.status);
+      badge.textContent = runStatusLabel(step.status);
+      head.append(name, badge);
+      row.appendChild(head);
+      const meta = [
+        step.agent ? `agent ${step.agent}` : '',
+        step.duration_ms !== null && step.duration_ms !== undefined ? `${step.duration_ms} ms` : '',
+        step.attempts ? `${step.attempts} attempt(s)` : '',
+      ].filter(Boolean).join(' \u00b7 ');
+      if (meta) {
+        const line = document.createElement('small');
+        line.className = 'run-meta';
+        line.textContent = meta;
+        row.appendChild(line);
+      }
+      if (step.reason) {
+        const reason = document.createElement('small');
+        reason.className = 'run-reason';
+        reason.textContent = String(step.reason).slice(0, 200);
+        row.appendChild(reason);
+      }
+      wrap.appendChild(row);
+    });
+    if (!steps.length) {
+      const empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = 'No step records in this run.';
+      wrap.appendChild(empty);
+    }
+    return wrap;
   }
   // Announce status changes only; the #workspace live region must not be
   // re-announced every 60s refresh with identical text.
@@ -358,7 +552,7 @@ async function exportConversation() {
     document.body.dataset.screen = name;
     if (name !== 'settings') restoreSidebarPanels();
     if (name === 'chat') return;
-    const titles = { memory: 'Memory Centre', agents: 'Agent Workspace', automation: 'Automation Centre', tasks: 'Tasks', images: 'Image Studio', settings: 'Settings', about: 'About, Privacy & Legal' };
+    const titles = { memory: 'Memory Centre', agents: 'Agent Workspace', automation: 'Automation Centre', tasks: 'Tasks', images: 'Image Studio', repositories: 'Repository Intelligence', integrations: 'MCP Integrations', settings: 'Settings', about: 'About, Privacy & Legal' };
     setTextIfChanged($('workspaceTitle'), titles[name] || 'ASH');
     $('workspaceTitle')?.focus({ preventScroll: true });
     const help = {
@@ -367,6 +561,8 @@ async function exportConversation() {
       automation: 'Live job history and proposal decisions. Starting a run remains an explicit developer CLI action.',
       tasks: 'Create persistent pending tasks and review their live status. Starting development runs remains an explicit CLI action.',
       images: 'Generated files and image history are stored in unencrypted local storage. A selected external provider may receive the prompt.',
+      repositories: 'Connected GitHub repositories, indexing status, token usage, and cross-repository search. Tokens stay on this device and are never sent to the browser.',
+      integrations: 'Connected MCP servers and the four production studios. Reads run automatically; writes, publishing, payments and deletions each need your explicit approval.',
       settings: 'Local privacy and interface preferences.',
       about: 'Truthful product, privacy, and data-handling information for this local beta build. Legal/compliance review is still required for deployed services.',
     };
@@ -460,16 +656,16 @@ async function exportConversation() {
 
       // Delete/clear confirm
       const clearComp = document.createElement('div'); clearComp.className='sog-component';
-      clearComp.innerHTML = '<h3>Delete confirmation</h3><p>Clears saved conversation history and this tab after confirmation. Saved memory is kept.</p>';
+      clearComp.innerHTML = '<h3>Delete confirmation</h3><p>Clears the current conversation and this tab after confirmation. Other saved conversations and memory are kept.</p>';
       const clearRow=document.createElement('div'); clearRow.className='sog-row';
-      const clearB=sogBtn('Clear saved conversation','bad'); clearB.dataset.label='Clear saved conversation';
+      const clearB=sogBtn('Clear current conversation','bad'); clearB.dataset.label='Clear current conversation';
       const clearFb=document.createElement('div'); clearFb.className='sog-feedback'; clearFb.setAttribute('role', 'status');
       clearB.addEventListener('click', async ()=>{
         if (clearB.dataset.confirm==='1') {
           clearB.disabled = true;
           try {
             await clearSavedConversation();
-            clearB.dataset.confirm=''; clearB.dataset.state='done'; clearB.textContent='Cleared'; setFeedback(clearFb,'Saved conversation history cleared.','good');
+            clearB.dataset.confirm=''; clearB.dataset.state='done'; clearB.textContent='Cleared'; setFeedback(clearFb,'Current conversation cleared. Other saved conversations are kept.','good');
           } catch (error) { setFeedback(clearFb, error.message || 'Could not clear conversation history.','bad'); }
           clearB.disabled = false;
           window.setTimeout(()=>{ clearB.dataset.state=''; clearB.textContent=clearB.dataset.label; }, 1600);
@@ -514,7 +710,7 @@ async function exportConversation() {
       });
       if (!STATIC_PREVIEW) box.appendChild(exportBtn);
       const exportChatBtn = document.createElement('button');
-      exportChatBtn.textContent = 'Export conversation (JSON)';
+      exportChatBtn.textContent = 'Export current conversation (JSON)';
       exportChatBtn.addEventListener('click', () => exportConversation().catch((error) => {
         addMessage('ash', error.message || 'Conversation export unavailable.');
       }));
@@ -525,15 +721,15 @@ async function exportConversation() {
         return;
       }
       box.appendChild(card('Privacy', PRIVACY_POLICY_LINES));
-      box.appendChild(card('Your data controls', 'Export: use “Export my memory (JSON)” and “Export conversation (JSON)”. Delete: remove items in Memory, or run `/memory delete <ID>` / disable memory; clear saved chat below. Account deletion: ASH has no cloud account in this local build; local data is stored in the ASH memory/ folder on this device and can be removed by the operator. Data-retention/legal requests for a deployed service must be handled by that service operator.'));
+      box.appendChild(card('Your data controls', 'Export: use “Export my memory (JSON)” and “Export current conversation (JSON)”. Delete: remove items in Memory, or run `/memory delete <ID>` / disable memory; clear the current chat below. Account deletion: ASH has no cloud account in this local build; local data is stored in the ASH memory/ folder on this device and can be removed by the operator. Data-retention/legal requests for a deployed service must be handled by that service operator.'));
       box.appendChild(card('Terms & disclosures', 'Local-first beta software provided as-is; no warranty. AI responses can be wrong—verify important output. Quotas/rate limits depend on the provider you configure; ASH shows provider status but cannot guarantee third-party availability. Payments are optional and handled by the configured payment provider; ASH does not store card data. No compliance certification is claimed by this UI.'));
-      const clear = document.createElement('button'); clear.textContent = 'Clear saved conversation';
+      const clear = document.createElement('button'); clear.textContent = 'Clear current conversation';
       clear.addEventListener('click', async () => {
         if (clear.dataset.confirm === '1') {
           clear.disabled = true;
           try {
             await clearSavedConversation();
-            clear.dataset.confirm = ''; clear.textContent = 'Clear saved conversation';
+            clear.dataset.confirm = ''; clear.textContent = 'Clear current conversation';
           } catch (error) {
             addMessage('ash', error.message || 'Could not clear conversation history.');
           } finally { clear.disabled = false; }
@@ -541,7 +737,7 @@ async function exportConversation() {
           clear.dataset.confirm = '1'; clear.textContent = 'Confirm clear conversation';
           window.clearTimeout(clear._t);
           clear._t = window.setTimeout(() => {
-            clear.dataset.confirm = ''; clear.textContent = 'Clear saved conversation';
+            clear.dataset.confirm = ''; clear.textContent = 'Clear current conversation';
           }, 2500);
         }
       });
@@ -564,6 +760,45 @@ async function exportConversation() {
         if (!currentScreenIs('settings', screenRenderToken)) return;
         const pre = paymentsCard.querySelector('pre');
         if (pre) pre.textContent = 'Payment status unavailable.';
+      });
+
+      // Read-only intelligence & infrastructure dashboard (existing endpoint).
+      const infraCard = card('Intelligence & infrastructure', 'Loading provider status\u2026');
+      box.appendChild(infraCard);
+      Promise.all([api('/api/infra/status'), api('/api/capabilities')]).then(([infra, caps]) => {
+        if (!currentScreenIs('settings', screenRenderToken)) return;
+        infraCard.replaceChildren();
+        const heading = document.createElement('h3'); heading.textContent = 'Intelligence & infrastructure'; infraCard.appendChild(heading);
+        const body = document.createElement('div');
+        fieldRow(body, 'zero-paid mode', infra.zero_paid_mode ? 'on' : 'off');
+        fieldRow(body, 'offline capable', infra.offline_capable ? 'yes' : 'no local model');
+        fieldRow(body, 'preferred local model', infra.local_preferred_model || 'none');
+        fieldRow(body, 'device RAM budget', `${infra.local_max_ram_mb || 0} MB`);
+        const providers = infra.providers || {};
+        const providerNames = Object.keys(providers);
+        if (!providerNames.length) fieldRow(body, 'providers', 'none configured');
+        providerNames.forEach((name) => {
+          const state = providers[name] || {};
+          const usage = state.quota || {};
+          fieldRow(body, name, [
+            state.available ? 'available' : 'unavailable',
+            state.privacy || null,
+            state.in_cooldown ? `cooldown ${state.cooldown_remaining || 0}s` : null,
+            state.latency_ms ? `${state.latency_ms} ms` : null,
+            `${usage.daily_requests || 0} req today`,
+          ].filter(Boolean).join(' \u00b7 '));
+        });
+        fieldRow(body, 'chat models', (caps.text_chat || []).join(', ') || 'none');
+        fieldRow(body, 'image models', (caps.image_generation || [])
+          .map((item) => (typeof item === 'string' ? item : item.name || item.id))
+          .filter(Boolean).join(', ') || 'none');
+        infraCard.appendChild(body);
+      }).catch(() => {
+        if (!currentScreenIs('settings', screenRenderToken)) return;
+        infraCard.replaceChildren();
+        const heading = document.createElement('h3'); heading.textContent = 'Intelligence & infrastructure'; infraCard.appendChild(heading);
+        const note = document.createElement('p'); note.textContent = 'Provider status is unavailable on this server.';
+        infraCard.appendChild(note);
       });
       if (payBtnEl) box.appendChild(payBtnEl);
       if (personalityPanel) box.appendChild(personalityPanel);
@@ -631,9 +866,9 @@ async function exportConversation() {
         box.appendChild(card('Cookies & browser storage', 'The local app sets no tracking or advertising cookies. It uses sessionStorage for the open tab’s conversation display and localStorage for preferences such as theme and text size. Saved conversation context is stored in a local file by the backend.'));
         box.appendChild(card('Your data controls', [
           'Export memory: Settings → “Export my memory (JSON)”.',
-          'Export conversation: Settings → “Export conversation (JSON)”.',
+          'Export conversation: Settings → “Export current conversation (JSON)”.',
           'Delete memory: Memory screen → delete an item, or use /memory delete <id> / memory off.',
-          'Delete saved conversation: Settings → “Clear saved conversation” and confirm.',
+          'Delete saved conversation: Settings → “Clear current conversation” and confirm.',
           'Delete generated images: Images → delete and confirm. Remove app preference data from this browser’s site storage.',
           'Account deletion: no cloud account exists in this local build. For a deployed hosted service, contact the operator for account/data deletion requests.',
         ]));
@@ -642,7 +877,7 @@ async function exportConversation() {
           'Configured external AI providers may receive prompts and relevant conversation context. Review the provider’s terms/privacy and select local-only mode when cloud processing is not acceptable.',
           'Payments, when configured, are handled by the selected payment provider; ASH does not collect card numbers.',
         ]));
-        const exportChat = document.createElement('button'); exportChat.textContent = 'Export conversation (JSON)';
+        const exportChat = document.createElement('button'); exportChat.textContent = 'Export current conversation (JSON)';
         exportChat.addEventListener('click', () => exportConversation().catch((error) => {
           addMessage('ash', error.message || 'Conversation export unavailable.');
         }));
@@ -657,7 +892,204 @@ async function exportConversation() {
       });
     } else if (name === 'images') {
       loadImageWorkspace();
+    } else if (name === 'repositories') {
+      loadRepositoryWorkspace();
+    } else if (name === 'integrations') {
+      loadIntegrationWorkspace();
     } else loadWorkspace(name);
+  }
+
+  async function watchMcpTask(taskId, container) {
+    const panel = document.createElement('div');
+    container.prepend(panel);
+    let ticks = 0;
+    const tick = async () => {
+      ticks += 1;
+      let task;
+      try { task = await api(`/api/mcp/task?id=${encodeURIComponent(taskId)}`); }
+      catch (error) { panel.replaceChildren(card('Task unavailable', error.message)); return; }
+      panel.replaceChildren(card(`Task ${taskId}`, [
+        ['State', task.state], ['Request', task.request],
+      ]));
+      const events = (task.events || []).slice(-25).map((event) => {
+        const stamp = new Date(event.ts * 1000).toLocaleTimeString();
+        return `${stamp} · ${event.kind}${event.step_id ? ` [${event.step_id}]` : ''}: ${event.message}`;
+      });
+      panel.appendChild(card('Live timeline', events.length ? events : ['No events yet.']));
+      if (['completed', 'failed', 'cancelled', 'partial', 'waiting_approval'].includes(task.state)) {
+        if (task.state === 'waiting_approval') await showMcpApprovals(taskId, panel, container);
+        return;
+      }
+      setTimeout(tick, Math.min(1000 + ticks * 100, 4000));
+    };
+    await tick();
+  }
+
+  async function showMcpApprovals(taskId, panel, container) {
+    let data;
+    try { data = await api('/api/mcp/approvals'); }
+    catch (error) { panel.appendChild(card('Approvals unavailable', error.message)); return; }
+    const entry = (data.pending || []).find((item) => item.task_id === taskId);
+    if (!entry) {
+      panel.appendChild(card('Approval required', 'This request is no longer pending. Refresh to see the final state.'));
+      return;
+    }
+    (entry.approval_requests || []).forEach((request) => {
+      const row = card(`Approval needed: ${request.permission}`, [
+        ['Tool', `${request.server}:${request.tool}`],
+        ['Step', request.step_id],
+        ['Why', request.reason],
+      ]);
+      const actions = document.createElement('div'); actions.className = 'sog-row';
+      const approve = sogBtn('Approve', 'primary');
+      const deny = sogBtn('Deny', 'bad');
+      const decide = async (allowed) => {
+        approve.disabled = true; deny.disabled = true;
+        try {
+          await api('/api/mcp/resume', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ task_id: taskId, approvals: { [request.key]: allowed } }),
+          });
+          setTimeout(() => watchMcpTask(taskId, container), 400);
+        } catch (error) {
+          panel.appendChild(card('Could not resume', error.message));
+        }
+      };
+      approve.addEventListener('click', () => decide(true));
+      deny.addEventListener('click', () => decide(false));
+      actions.append(approve, deny);
+      row.appendChild(actions);
+      panel.appendChild(row);
+    });
+  }
+
+  async function loadIntegrationWorkspace() {
+    const box = $('workspaceData');
+    if (STATIC_PREVIEW) { box.replaceChildren(); box.appendChild(card('Static preview', previewNotice())); return; }
+    const loadToken = screenRenderToken;
+    box.replaceChildren(card('Loading', 'Reading MCP integrations…'));
+    let status;
+    try { status = await api('/api/mcp/status'); }
+    catch (error) { box.replaceChildren(card('MCP hub unavailable', error.message)); return; }
+    if (!currentScreenIs('integrations', loadToken)) return;
+    box.replaceChildren();
+    box.appendChild(card('MCP hub', [
+      ['Servers available', `${status.available} of ${status.server_count}`],
+      ['Discovered tools', String(status.tool_count)],
+      ['Studios', status.studios.map((studio) => `${studio.label}: ${studio.available_servers}/${studio.total_servers} servers`).join(' · ')],
+    ]));
+
+    const actions = document.createElement('div');
+    actions.className = 'sog-row';
+    actions.style.marginBottom = '10px';
+    const refresh = sogBtn('Refresh discovery', 'primary');
+    refresh.addEventListener('click', async () => {
+      refresh.disabled = true; refresh.textContent = 'Discovering…';
+      try {
+        const report = await api('/api/mcp/discover', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+        });
+        refresh.textContent = `Refreshed: ${report.ok_count}/${report.server_count} servers`;
+        setTimeout(() => { if (currentScreenIs('integrations', loadToken)) loadIntegrationWorkspace(); }, 700);
+      } catch (error) {
+        refresh.disabled = false; refresh.textContent = 'Refresh discovery';
+        box.prepend(card('Discovery failed', error.message));
+      }
+    });
+    actions.appendChild(refresh);
+    const toggleTools = sogBtn('Show tools');
+    actions.appendChild(toggleTools);
+    box.appendChild(actions);
+    const toolsBox = document.createElement('div');
+    box.appendChild(toolsBox);
+    toggleTools.addEventListener('click', async () => {
+      if (toolsBox.dataset.open === '1') {
+        toolsBox.replaceChildren(); toolsBox.dataset.open = '0'; toggleTools.textContent = 'Show tools'; return;
+      }
+      toolsBox.dataset.open = '1'; toggleTools.textContent = 'Hide tools';
+      toolsBox.replaceChildren(card('Loading tools', 'Reading the discovery cache…'));
+      try {
+        const data = await api('/api/mcp/tools');
+        toolsBox.replaceChildren(card(`Discovered tools (${data.tools.length})`,
+          data.tools.slice(0, 300).map((tool) => `${tool.server} · ${tool.name}: ${tool.description.slice(0, 140)}`)));
+      } catch (error) {
+        toolsBox.replaceChildren(card('Tools unavailable', error.message));
+      }
+    });
+
+    status.studios.forEach((studio) => {
+      box.appendChild(card(studio.label, [
+        ['Description', studio.description],
+        ['Servers', studio.servers.map((server) => `${server.server} (${server.status}${server.tool_count ? `, ${server.tool_count} tools` : ''})`).join('\n')],
+        ['Capabilities', studio.capabilities.join(', ')],
+      ]));
+    });
+
+    const form = document.createElement('form');
+    form.className = 'memory-form';
+    const input = document.createElement('input');
+    input.placeholder = 'Describe what you want to make or do…';
+    input.maxLength = 2000;
+    input.setAttribute('aria-label', 'MCP request');
+    const submit = document.createElement('button');
+    submit.type = 'submit'; submit.className = 'sog-btn primary'; submit.textContent = 'Plan task';
+    form.append(input, submit);
+    box.appendChild(form);
+
+    const planBox = document.createElement('div');
+    box.appendChild(planBox);
+    const taskBox = document.createElement('div');
+    box.appendChild(taskBox);
+    let currentPlan = null;
+
+    const renderPlan = () => {
+      if (!currentPlan) return;
+      planBox.replaceChildren();
+      planBox.appendChild(card(`Plan: ${currentPlan.request}`, [
+        ['Studio', currentPlan.studio || 'auto'],
+        ['Steps', String(currentPlan.steps.length)],
+        ['Missing capabilities', (currentPlan.missing || []).join(', ') || 'none'],
+      ]));
+      if ((currentPlan.notes || []).length) planBox.appendChild(card('Notes', currentPlan.notes));
+      planBox.appendChild(card('Steps', currentPlan.steps.map((step, index) =>
+        `${index + 1}. ${step.id} · ${step.capability || step.tool || 'tool'} · ${step.description}`)));
+      if (!currentPlan.steps.length) return;
+      const run = sogBtn('Run plan', 'primary');
+      run.addEventListener('click', async () => {
+        run.disabled = true;
+        try {
+          const started = await api('/api/mcp/run', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ plan: currentPlan }),
+          });
+          watchMcpTask(started.task_id, taskBox);
+        } catch (error) {
+          run.disabled = false;
+          taskBox.appendChild(card('Could not start', error.message));
+        }
+      });
+      planBox.appendChild(run);
+    };
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const request = input.value.trim();
+      if (request.length < 3) return;
+      submit.disabled = true;
+      planBox.replaceChildren(card('Planning', request));
+      try {
+        currentPlan = await api('/api/mcp/plan', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request }),
+        });
+      } catch (error) {
+        planBox.replaceChildren(card('Planning failed', error.message));
+        submit.disabled = false;
+        return;
+      }
+      submit.disabled = false;
+      renderPlan();
+    });
   }
 
   async function loadWorkspace(name) {
@@ -665,7 +1097,54 @@ async function exportConversation() {
     if (STATIC_PREVIEW) { box.replaceChildren(); box.appendChild(card('Static preview', previewNotice())); return; }
     box.appendChild(card('Loading', 'Reading live ASH state…'));
     const loadToken = screenRenderToken;
-    const endpoints = name === 'agents' ? ['/api/workers'] : name === 'tasks' ? ['/api/tasks'] : ['/api/jobs', '/api/proposals'];
+    if (name === 'agents') {
+      try {
+        const overview = await api('/api/agents/overview');
+        if (!currentScreenIs(name, loadToken)) return;
+        box.replaceChildren();
+        box.appendChild(card('Proposed vs executed', 'Roster roles are definitions, not running processes. Progress and permissions below come from real backend records; no simulated activity is shown.'));
+        const summary = overview.summary || {};
+        const tasks = summary.tasks || {};
+        const jobs = summary.jobs || {};
+        const proposals = summary.proposals || {};
+        const runs = summary.runs || {};
+        box.appendChild(card('Real workspace status', {
+          workers: summary.workers || { total: 0 },
+          tasks: { total: tasks.total || 0, by_status: tasks.by_status || {} },
+          jobs: { total: jobs.total || 0, by_status: jobs.by_status || {} },
+          proposals: { total: proposals.total || 0, by_decision: proposals.by_decision || {} },
+          orchestration_runs: { total: runs.total || 0 },
+        }));
+        const agents = Array.isArray(overview.agents) ? overview.agents : [];
+        if (!agents.length) box.appendChild(card('Agent roster', 'No agent definitions reported.'));
+        agents.forEach((agent) => {
+          box.appendChild(card(agent.name || agent.id || 'Agent', {
+            id: agent.id,
+            specialization: agent.specialization,
+            description: agent.description,
+            permissions: agent.permissions || { tools: agent.tools || [], context_scope: agent.context_scope || [] },
+            required_providers: agent.required_providers || [],
+            harnesses: agent.harnesses || [],
+            progress: agent.progress || { active_workers: 0, note: 'No simulated progress.' },
+          }, 'agents'));
+        });
+        const runList = Array.isArray(overview.runs) ? overview.runs : [];
+        if (runList.length) {
+          const runsHeading = document.createElement('h3');
+          runsHeading.textContent = 'Recent runs';
+          box.appendChild(runsHeading);
+          runList.forEach((run) => box.appendChild(runCard(run)));
+        }
+        else box.appendChild(card('Orchestration runs', 'No recorded workforce runs yet.'));
+        return;
+      } catch (error) {
+        if (!currentScreenIs(name, loadToken)) return;
+        box.replaceChildren();
+        box.appendChild(card('Agents workspace unavailable', error.message));
+        return;
+      }
+    }
+    const endpoints = name === 'tasks' ? ['/api/tasks'] : ['/api/jobs', '/api/proposals'];
     try {
       const responses = await Promise.all(endpoints.map((endpoint) => api(endpoint)));
       if (!currentScreenIs(name, loadToken)) return;
@@ -690,10 +1169,15 @@ async function exportConversation() {
         if (values && !Array.isArray(values) && typeof values === 'object') {
           values = Object.entries(values).map(([id, item]) => ({ id, ...(item && typeof item === 'object' ? item : { value: item }) }));
         }
-        const title = endpoints[index].includes('workers') ? 'Worker status' : endpoints[index].includes('tasks') ? 'Task status' : endpoints[index].includes('jobs') ? 'Job history' : 'Pending proposals';
+        const title = endpoints[index].includes('/agents') ? 'Agent roster'
+          : endpoints[index].includes('workers') ? 'Worker status (running)'
+          : endpoints[index].includes('tasks') ? 'Task status'
+          : endpoints[index].includes('jobs') ? 'Job history (executed)'
+          : 'Proposals (not executed until approved)';
         if (data.warning) { box.appendChild(card(title + ' unavailable', data.warning)); return; }
         if (Array.isArray(values) && values.length) values.forEach((item) => {
-          const kind = endpoints[index].includes('workers') ? 'workers'
+          const kind = endpoints[index].includes('/agents') ? 'agents'
+            : endpoints[index].includes('workers') ? 'workers'
             : endpoints[index].includes('tasks') ? 'tasks'
             : endpoints[index].includes('jobs') ? 'jobs' : 'proposals';
           const node = card(item.title || item.name || item.id || item.file || item.path || title, item, kind);
@@ -770,6 +1254,16 @@ async function exportConversation() {
       row.appendChild(value);
       box.appendChild(row);
     });
+    // Local-only indicator: streaming transport is opt-in and default OFF.
+    const streamRow = document.createElement('div');
+    streamRow.className = 'trace-row';
+    const streamLabel = document.createElement('span');
+    streamLabel.textContent = 'Streaming mode';
+    const streamValue = document.createElement('span');
+    streamValue.textContent = window.ASH_STREAMING === true ? 'on (opt-in)' : 'off (default)';
+    streamRow.appendChild(streamLabel);
+    streamRow.appendChild(streamValue);
+    box.appendChild(streamRow);
   }
 
   function renderPulse(status) {
@@ -806,15 +1300,34 @@ async function exportConversation() {
     const jobs = Number(counts.jobs || 0);
     const tasks = Number(counts.tasks || 0);
     const workers = Number(counts.workers || 0);
-    if (jobs || workers) {
+    const countEntries = (value) => {
+      if (Array.isArray(value)) return value.length;
+      if (value && typeof value === 'object') return Object.keys(value).length;
+      return 0;
+    };
+    const divergences = status.divergences || {};
+    const divergent = countEntries(divergences.tasks) + countEntries(divergences.jobs);
+    if (status.state_error) {
+      box.textContent = 'Runtime state unavailable · local state could not be read';
+    } else if (jobs || workers) {
       box.textContent = `${jobs} job${jobs === 1 ? '' : 's'} · ${workers} worker${workers === 1 ? '' : 's'} active`;
     } else {
       box.textContent = tasks ? `${tasks} task${tasks === 1 ? '' : 's'} queued` : 'Idle · ready for tasks';
     }
+    if (!status.state_error && divergent) {
+      box.textContent += ` · ${divergent} state divergence${divergent === 1 ? '' : 's'}`;
+    }
+    // The bar is a workload split (active jobs vs open items), not completion.
+    const total = jobs + tasks;
     const fill = $('taskProgress');
-    if (fill) {
-      const total = jobs + tasks;
-      fill.style.transform = `scaleX(${total ? Math.max(0.08, Math.round((jobs / total) * 100) / 100) : 0})`;
+    if (fill) fill.style.transform = `scaleX(${total ? Math.max(0.08, Math.round((jobs / total) * 100) / 100) : 0})`;
+    const label = $('taskProgressLabel');
+    if (label) {
+      label.textContent = status.state_error
+        ? 'Progress unavailable while runtime state is unreadable.'
+        : total
+          ? `Workload split: ${jobs} active job${jobs === 1 ? '' : 's'} of ${total} open item${total === 1 ? '' : 's'} (not a completion percentage).`
+          : 'No active workload.';
     }
   }
 
@@ -901,9 +1414,11 @@ async function exportConversation() {
     try {
       // Independent reads: issue them together so refresh waits for the
       // slowest endpoint instead of the sum of all three (measured ~33 ms
-      // sequential vs ~26 ms parallel on-device).
-      const [status, trace, memory] = await Promise.all([
-        api('/api/status'), api('/api/trace'), api('/api/memory')
+      // sequential vs ~26 ms parallel on-device). Recent runs must never
+      // take the whole status panel down, so its failure resolves to null.
+      const [status, trace, memory, runs] = await Promise.all([
+        api('/api/status'), api('/api/trace'), api('/api/memory'),
+        api('/api/agents/runs').catch(() => null),
       ]);
       setTextIfChanged($('networkStatus'), 'Local service connected');
       setTextIfChanged($('version'), 'v' + status.version + ' · ' + status.release);
@@ -913,6 +1428,7 @@ async function exportConversation() {
       setTextIfChanged($('homeActivity'), `Jobs ${status.counts.jobs} \u00b7 Tasks ${status.counts.tasks} \u00b7 Workers ${status.counts.workers}`);
       renderPulse(status);
       renderAgentSurface(status);
+      renderRecentRuns(runs && Array.isArray(runs.runs) ? runs.runs : []);
 
       const box = $('providers');
       box.innerHTML = '';
@@ -950,24 +1466,163 @@ async function exportConversation() {
     }
   }
 
-  $('composer').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
-    const message = $('input').value.trim();
-    if (!message) return;
-    addMessage('user', message);
-    $('input').value = '';
+  let lastUserMessage = '';
+  let pendingReply = false;
+  let activeController = null;
+
+  function clearRetryActions() {
+    document.querySelectorAll('#messages .msg-action[data-action="regenerate"], #messages .msg-action[data-action="retry"]')
+      .forEach((button) => button.remove());
+  }
+
+  function dropLastStoredMessage(role) {
+    try {
+      const history = JSON.parse(sessionStorage.getItem('ash-conversation') || '[]');
+      if (Array.isArray(history) && history.length && history[history.length - 1].role === role) {
+        history.pop();
+        sessionStorage.setItem('ash-conversation', JSON.stringify(history));
+      }
+    } catch { /* Browser storage unavailable: the visible conversation still works. */ }
+  }
+
+  function showTyping() {
+    const row = document.createElement('div');
+    row.className = 'msg ash typing';
+    row.setAttribute('aria-label', 'ASH is thinking');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    for (let dot = 0; dot < 3; dot += 1) bubble.appendChild(document.createElement('span'));
+    row.appendChild(bubble);
+    $('messages').appendChild(row);
+    $('messages').scrollTop = $('messages').scrollHeight;
+    return row;
+  }
+
+  async function regenerate(row) {
+    if (pendingReply || !lastUserMessage) return;
+    row.remove();
+    dropLastStoredMessage('ash');
+    await requestReply(lastUserMessage);
+  }
+
+  async function requestReply(message) {
+    if (pendingReply) return;
+    pendingReply = true;
+    lastUserMessage = message;
+    clearRetryActions();
     $('composer').classList.add('busy');
     $('send').disabled = true;
+    const stopButton = $('stop');
+    if (stopButton) stopButton.hidden = false;
+    activeController = typeof AbortController === 'function' ? new AbortController() : null;
     const turnGen = liveGen; let liveScheduled = false;
     setOrb('processing', 'ASH is thinking');
+    const typing = showTyping();
+    // Streaming bubble state (only used when ASH_STREAMING is on).
+    let streamedRow = null;
+    let accumulatedStream = '';
+    const renderStreamed = (text) => {
+      if (!streamedRow) return;
+      const bubble = streamedRow.querySelector('.bubble');
+      if (bubble) { bubble.replaceChildren(); renderMarkdown(text, bubble); }
+      streamedRow.dataset.plain = text;
+      $('messages').scrollTop = $('messages').scrollHeight;
+    };
+    const persistStreamed = (text) => {
+      try {
+        const history = JSON.parse(sessionStorage.getItem('ash-conversation') || '[]');
+        history.push({ role: 'ash', text: String(text), at: Date.now() });
+        sessionStorage.setItem('ash-conversation', JSON.stringify(history.slice(-100)));
+      } catch { /* Visible conversation still works without storage. */ }
+    };
+    const chatFallback = () => api('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: activeController ? activeController.signal : undefined,
+      body: JSON.stringify({ message })
+    });
     try {
-      const result = await api('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message })
-      });
-      addMessage('ash', result.reply || 'No response.');
+      let result;
+      const streamingOn = window.ASH_STREAMING === true && !STATIC_PREVIEW &&
+        typeof createSSEParser === 'function' && typeof fetch === 'function';
+      if (!streamingOn) {
+        result = await chatFallback();
+      } else {
+        const token = document.querySelector('meta[name="ash-token"]')?.content;
+        const response = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'X-ASH-Token': token } : {}),
+          },
+          signal: activeController ? activeController.signal : undefined,
+          body: JSON.stringify({ message })
+        });
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('text/event-stream') ||
+            !response.body || typeof response.body.getReader !== 'function') {
+          // Older/plain-JSON server: keep its reply if it has one, else use
+          // the unchanged /api/chat flow.
+          let data = null;
+          try { data = await response.json(); } catch { data = null; }
+          result = (response.ok && data && typeof data.reply === 'string')
+            ? { reply: data.reply }
+            : await chatFallback();
+        } else {
+          typing.remove();
+          streamedRow = addMessage('ash', '', { persist: false, onRetry: regenerate });
+          accumulatedStream = '';
+          const decoder = new TextDecoder();
+          const parser = createSSEParser();
+          const reader = response.body.getReader();
+          let finalReply = null;
+          let streamError = null;
+          let lastRender = 0;
+          const handleEvent = (evt) => {
+            if (evt.event === 'delta' && evt.data && typeof evt.data.text === 'string') {
+              accumulatedStream += evt.data.text;
+              const now = Date.now();
+              if (now - lastRender >= 80) { lastRender = now; renderStreamed(accumulatedStream); }
+            } else if (evt.event === 'done' && evt.data) {
+              finalReply = typeof evt.data.reply === 'string' ? evt.data.reply : accumulatedStream;
+            } else if (evt.event === 'error') {
+              streamError = evt.data || {};
+              if (typeof streamError.partial === 'string' && streamError.partial) {
+                accumulatedStream = streamError.partial;
+              }
+            }
+          };
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              parser.push(decoder.decode(value, { stream: true })).forEach(handleEvent);
+            }
+            parser.flush().forEach(handleEvent);
+          } catch (streamReadError) {
+            // Stop/abort: keep whatever arrived, then let the outer catch
+            // show the usual "Reply stopped." handling.
+            if (accumulatedStream) { renderStreamed(accumulatedStream); persistStreamed(accumulatedStream); }
+            throw streamReadError;
+          }
+          if (streamError) {
+            renderStreamed(accumulatedStream);
+            if (accumulatedStream) persistStreamed(accumulatedStream);
+            result = { reply: accumulatedStream, interrupted: true, error: streamError.error || '' };
+          } else {
+            const fullReply = finalReply == null ? accumulatedStream : finalReply;
+            renderStreamed(fullReply);
+            persistStreamed(fullReply);
+            result = { reply: fullReply };
+          }
+        }
+      }
+      typing.remove();
+      if (!streamedRow) {
+        addMessage('ash', result.reply || 'No response.', { onRetry: regenerate });
+      } else if (result.interrupted) {
+        addMessage('ash', 'Reply interrupted — the partial text above was kept.', { error: true, onRetry: lastUserMessage ? regenerate : undefined });
+      }
       setOrb('responding', 'ASH responded');
       const nativeBridge = window.ASHNative;
       if (window.ashVoiceMode && nativeBridge && typeof nativeBridge.speak === 'function') {
@@ -1000,10 +1655,19 @@ async function exportConversation() {
         if (liveActive && turnGen === liveGen) { liveScheduled = true; scheduleLiveTurn(turnGen, 400); }
       }
     } catch (error) {
-      addMessage('ash', 'Connection error: ' + error.message);
-      setOrb('error', 'ASH could not respond');
-      if (liveActive) setLiveCaption('Connection error: ' + error.message);
+      typing.remove();
+      if (error && error.name === 'AbortError') {
+        addMessage('ash', 'Reply stopped.', { onRetry: lastUserMessage ? regenerate : undefined });
+        setOrb('idle', 'ASH is ready');
+      } else {
+        addMessage('ash', 'Connection error: ' + error.message, { error: true, onRetry: lastUserMessage ? regenerate : undefined });
+        setOrb('error', 'ASH could not respond');
+        if (liveActive) setLiveCaption('Connection error: ' + error.message);
+      }
     } finally {
+      pendingReply = false;
+      activeController = null;
+      if (stopButton) stopButton.hidden = true;
       $('composer').classList.remove('busy');
       $('send').disabled = false;
       const voiceState = $('voiceState');
@@ -1013,7 +1677,361 @@ async function exportConversation() {
       if (liveActive && turnGen === liveGen && !liveScheduled) scheduleLiveTurn(turnGen, 500);
       refresh();
     }
+  }
+
+  const MAX_ATTACHMENT_BYTES = 8 * 1024;
+  const MAX_ATTACHMENT_TOTAL = 12 * 1024;
+  // The server refuses bodies over 16,000 bytes; keep a margin for the
+  // message text and the per-file wrapper lines.
+  const MAX_REQUEST_BYTES = 15 * 1024;
+  // Text attachments are sent with the message and are byte-capped below the
+  // server limit. Image previews are client-side only (FileReader data URL):
+  // they are shown locally but never transmitted, so they are exempt from the
+  // message byte caps — but capped here to avoid freezing the WebView.
+  const MAX_IMAGE_PREVIEW_BYTES = 512 * 1024;
+  const MAX_IMAGE_PREVIEWS = 3;
+  let attachmentFiles = [];
+  let imagePreviews = [];
+
+  function byteLength(text) {
+    if (typeof TextEncoder === 'function') return new TextEncoder().encode(text).length;
+    return text.length;
+  }
+
+  function attachmentBytes() {
+    return attachmentFiles.reduce(
+      (total, file) => total + byteLength(file.text) + byteLength(file.name) + 16, 0,
+    );
+  }
+
+  function renderAttachments() {    const box = $('attachments');
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = attachmentFiles.length === 0 && imagePreviews.length === 0;
+    attachmentFiles.forEach((file, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'attach-chip';
+      chip.appendChild(document.createTextNode(file.name));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'attach-remove';
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.textContent = '\u00d7';
+      remove.addEventListener('click', () => { attachmentFiles.splice(index, 1); renderAttachments(); });
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+    imagePreviews.forEach((preview, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'attach-chip attach-image';
+      const img = document.createElement('img');
+      img.className = 'attach-image-thumb';
+      img.src = preview.dataUrl;
+      img.alt = 'Preview of ' + preview.name;
+      img.loading = 'lazy';
+      chip.appendChild(img);
+      const name = document.createElement('span');
+      name.className = 'attach-image-name';
+      name.textContent = preview.name;
+      chip.appendChild(name);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'attach-remove';
+      remove.setAttribute('aria-label', 'Remove ' + preview.name);
+      remove.textContent = '\u00d7';
+      remove.addEventListener('click', () => { imagePreviews.splice(index, 1); renderAttachments(); });
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+  }
+
+  function resetAttachments() {
+    attachmentFiles = [];
+    imagePreviews = [];
+    renderAttachments();
+  }
+
+  function outgoingMessage(message) {
+    // Only text attachments are transmitted; image previews are local-only.
+    if (!attachmentFiles.length) return message;
+    if (typeof buildOutgoingMessage === 'function') return buildOutgoingMessage(attachmentFiles, message);
+    const files = attachmentFiles.map((file) => `[Attached file: ${file.name}]\n\`\`\`\n${file.text}\n\`\`\`\n`).join('\n');
+    return files + '\n' + message;
+  }
+
+  // Older WebViews have no File.text(); fall back to FileReader.
+  function readFileText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('could not read file'));
+      reader.readAsText(file);
+    });
+  }
+
+  function readImageDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('could not read image'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function safeAttachmentName(name) {
+    const raw = typeof name === 'string' && name ? name : 'attachment';
+    return raw.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120) || 'attachment';
+  }
+
+  $('attach')?.addEventListener('click', () => $('attachInput')?.click());
+  $('attachInput')?.addEventListener('change', async () => {
+    const input = $('attachInput');
+    const picked = Array.from(input.files || []);
+    input.value = '';
+    for (const file of picked) {
+      const fileName = safeAttachmentName(file.name);
+      if (file.type.startsWith('image/')) {
+        if (imagePreviews.length >= MAX_IMAGE_PREVIEWS) {
+          addMessage('ash', `Image previews are limited to ${MAX_IMAGE_PREVIEWS} per message; ${fileName} was not added.`, { persist: false });
+          continue;
+        }
+        if (file.size > MAX_IMAGE_PREVIEW_BYTES) {
+          addMessage('ash', `${fileName} is larger than 512 KB and was not added as a preview.`, { persist: false });
+          continue;
+        }
+        try {
+          const dataUrl = await readImageDataUrl(file);
+          if (typeof isSafeImagePreview === 'function' ? !isSafeImagePreview(dataUrl)
+              : (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/'))) {
+            addMessage('ash', `${fileName} is not a supported image preview.`, { persist: false });
+            continue;
+          }
+          if (imagePreviews.some((p) => p.name === fileName && p.dataUrl === dataUrl)) {
+            addMessage('ash', `${fileName} is already attached as a preview.`, { persist: false });
+            continue;
+          }
+          imagePreviews.push({ name: fileName, dataUrl, size: file.size });
+        } catch {
+          addMessage('ash', `${fileName} could not be read as an image preview.`, { persist: false });
+        }
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        addMessage('ash', `${fileName} is larger than 8 KB and was not attached (text attachments only).`, { persist: false });
+        continue;
+      }
+      try {
+        const text = await readFileText(file);
+        const bytes = byteLength(text);
+        if (!text.trim()) {
+          addMessage('ash', `${fileName} is empty and was not attached.`, { persist: false });
+          continue;
+        }
+        if (attachmentFiles.some((f) => f.name === fileName && f.text === text)) {
+          addMessage('ash', `${fileName} is already attached.`, { persist: false });
+          continue;
+        }
+        if (bytes > MAX_ATTACHMENT_BYTES || attachmentBytes() + bytes > MAX_ATTACHMENT_TOTAL) {
+          addMessage('ash', `Attachments are limited to 8 KB per file and 12 KB total; ${fileName} was not added.`, { persist: false });
+          continue;
+        }
+        attachmentFiles.push({ name: fileName, text });
+      } catch {
+        addMessage('ash', `${fileName} could not be read as a text attachment.`, { persist: false });
+      }
+    }
+    renderAttachments();
   });
+
+  $('composer').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (STATIC_PREVIEW) { addMessage('ash', previewNotice()); return; }
+    const message = $('input').value.trim();
+    if (pendingReply) return;
+    if (!message && !attachmentFiles.length) {
+      if (imagePreviews.length) {
+        addMessage('ash', 'Image previews stay on this device and are not sent. Add a message to send, or remove the preview.', { persist: false });
+      }
+      return;
+    }
+    const outgoing = outgoingMessage(message);
+    if (byteLength(outgoing) > MAX_REQUEST_BYTES) {
+      addMessage('ash', 'Message plus attachments exceed the 15 KB request limit. Shorten the message or remove an attachment.', { persist: false });
+      return;
+    }
+    const names = attachmentFiles.map((file) => file.name);
+    const imageNames = imagePreviews.map((p) => p.name);
+    const allNames = [...names, ...imageNames];
+    const imageNote = imagePreviews.length
+      ? `\n\n🖼️ Image preview(s) shown locally (${imagePreviews.length}); image files are not transmitted with this message.`
+      : '';
+    const shown = [
+      message,
+      allNames.length ? `\u{1F4CE} ${allNames.join(', ')}` : '',
+    ].filter(Boolean).join('\n\n');
+    addMessage('user', shown + imageNote, {
+      images: imagePreviews.map((p) => ({ name: p.name, dataUrl: p.dataUrl })),
+    });
+    $('input').value = '';
+    resetAttachments();
+    requestReply(outgoing);
+  });
+
+  $('stop')?.addEventListener('click', () => { if (activeController) activeController.abort(); });
+
+  const chatSearch = $('chatSearch');
+  function applyChatFilter() {
+    const query = (chatSearch ? chatSearch.value : '').trim().toLowerCase();
+    let shown = 0;
+    let total = 0;
+    document.querySelectorAll('#messages .msg').forEach((row) => {
+      // The typing row is transient: hide it while searching, never count it.
+      if (row.classList.contains('typing')) { row.hidden = Boolean(query); return; }
+      total += 1;
+      // Match the reply text only: action labels ("Copy", "Regenerate")
+      // would otherwise make every message match common words.
+      const bubble = row.querySelector('.bubble');
+      const haystack = ((bubble || row).textContent || '').toLowerCase();
+      const match = !query || haystack.includes(query);
+      row.hidden = !match;
+      if (match) shown += 1;
+    });
+    const status = $('chatSearchStatus');
+    if (status) status.textContent = query ? `${shown}/${total}` : '';
+  }
+  if (chatSearch) chatSearch.addEventListener('input', applyChatFilter);
+  // New messages arriving during an active query are filtered immediately.
+  window.ashFilterConversation = applyChatFilter;
+
+  // -- Local conversation history --------------------------------------
+  function conversationTime(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value <= 0) return '';
+    try { return new Date(value * 1000).toLocaleString(); } catch { return ''; }
+  }
+
+  function renderConversationList(data) {
+    const list = $('conversationList');
+    if (!list) return;
+    list.replaceChildren();
+    const items = data.conversations || [];
+    if (!items.length) { list.appendChild(card('No conversations', 'Send a message to start one.')); return; }
+    if (data.message_limit) {
+      list.appendChild(card('Working context', `The assistant uses the last ${data.message_limit} messages of a conversation; the full conversation stays saved on this device.`));
+    }
+    items.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'conversation-row' + (item.id === data.active ? ' active' : '');
+      const info = document.createElement('div');
+      info.className = 'conversation-info';
+      const title = document.createElement('b');
+      title.textContent = item.title || 'Untitled';
+      const meta = document.createElement('small');
+      meta.textContent = `${item.message_count} message${item.message_count === 1 ? '' : 's'} · ${conversationTime(item.updated_at)}`;
+      info.append(title, meta);
+      const actions = document.createElement('div');
+      actions.className = 'conversation-actions';
+      const busy = Boolean(pendingReply);
+      const open = sogBtn(item.id === data.active ? 'Current' : 'Open');
+      open.disabled = item.id === data.active || busy;
+      open.addEventListener('click', () => conversationAction('/api/conversations/open', { id: item.id }));
+      const rename = sogBtn('Rename');
+      rename.disabled = busy;
+      rename.addEventListener('click', async () => {
+        const next = window.prompt('Rename conversation', item.title || '');
+        if (next === null) return;
+        await conversationAction('/api/conversations/rename', { id: item.id, title: next });
+      });
+      const remove = sogBtn('Delete', 'bad');
+      remove.disabled = busy;
+      remove.addEventListener('click', async () => {
+        if (remove.dataset.confirm !== '1') {
+          remove.dataset.confirm = '1';
+          remove.textContent = 'Confirm delete';
+          window.setTimeout(() => { remove.dataset.confirm = ''; remove.textContent = 'Delete'; }, 2500);
+          return;
+        }
+        await conversationAction('/api/conversations/delete', { id: item.id, confirm: true });
+      });
+      actions.append(open, rename, remove);
+      row.append(info, actions);
+      list.appendChild(row);
+    });
+  }
+
+  function renderConversationMessages(messages) {
+    $('messages').replaceChildren();
+    const mapped = (messages || []).map((message) => ({
+      role: message.role === 'assistant' ? 'ash' : 'user',
+      text: message.content,
+    })).filter((message) => typeof message.text === 'string' && message.text.trim());
+    try {
+      sessionStorage.setItem('ash-conversation', JSON.stringify(mapped.map((message) => ({ ...message, at: Date.now() }))));
+    } catch { /* Storage unavailable: the server remains the source of truth. */ }
+    if (!mapped.length) {
+      addMessage('ash', 'New conversation. Ask me anything — saved memories still apply.', { persist: false });
+      return;
+    }
+    mapped.forEach((message) => addMessage(message.role, message.text, { persist: false }));
+  }
+
+  let conversationSeq = 0;
+  let conversationBusy = false;
+
+  async function conversationAction(path, payload) {
+    if (pendingReply) {
+      addMessage('ash', 'Wait for the current reply to finish, or stop it, before switching conversations.', { persist: false });
+      return;
+    }
+    if (conversationBusy) return; // one action at a time: no double-create
+    conversationBusy = true;
+    const seq = ++conversationSeq;
+    try {
+      await api(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await api('/api/conversations');
+      if (seq !== conversationSeq) return; // a newer action already won
+      renderConversationList(data);
+      renderConversationMessages(data.messages || []);
+      resetAttachments();
+      lastUserMessage = '';
+    } catch (error) {
+      addMessage('ash', 'Conversation error: ' + error.message, { persist: false });
+    } finally {
+      conversationBusy = false;
+    }
+  }
+
+  async function loadConversations() {
+    const list = $('conversationList');
+    if (!list) return;
+    if (STATIC_PREVIEW) { list.replaceChildren(card('Static preview', previewNotice())); return; }
+    list.replaceChildren(card('Loading', 'Reading local conversations…'));
+    try {
+      renderConversationList(await api('/api/conversations'));
+    } catch (error) {
+      list.replaceChildren(card('Conversations unavailable', error.message));
+    }
+  }
+
+  $('chatHistory')?.addEventListener('click', () => {
+    const panel = $('conversationPanel');
+    if (!panel) return;
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    $('chatHistory').setAttribute('aria-expanded', String(opening));
+    if (opening) loadConversations();
+  });
+  $('closeConversations')?.addEventListener('click', () => {
+    const panel = $('conversationPanel');
+    if (panel) panel.hidden = true;
+    $('chatHistory')?.setAttribute('aria-expanded', 'false');
+  });
+  $('newConversation')?.addEventListener('click', () => conversationAction('/api/conversations/new', {}));
 
   function submitSidebarMemory() {
     const input = $('memoryCommand');
@@ -1116,6 +2134,8 @@ async function exportConversation() {
     if ($('composer').classList.contains('busy')) return;
     liveActive = true; liveGen++; liveMuted = false;
     $('liveMute')?.setAttribute('aria-pressed', 'false');
+    const muteButton = $('liveMute');
+    if (muteButton) muteButton.textContent = 'Mute';
     const layer = $('liveSession'); const chat = document.querySelector('main.chat');
     layer.hidden = false;
     chat.classList.add('live-mode');
@@ -1227,6 +2247,11 @@ async function exportConversation() {
       scheduleLiveTurn(liveGen, 350);
     } else if (state === 'error' || state === 'offline') {
       liveGen++; startDictation(liveGen);
+    } else if (state === 'interrupted') {
+      if (liveMuted) { setOrb('interrupted', 'Muted'); return; }
+      if (liveRecognition) { setOrb('listening', 'Listening\u2026'); return; }
+      setOrb('listening', 'Listening\u2026');
+      scheduleLiveTurn(liveGen, 350);
     }
   });
   $('liveEnd')?.addEventListener('click', stopLive);
@@ -1271,7 +2296,8 @@ async function exportConversation() {
     $('input').value = text;
     if (isFinal) {
       $('voice').disabled = false;
-      setOrb('idle', 'ASH is ready');
+      if (liveActive) setOrb('processing', 'ASH is thinking');
+      else setOrb('idle', 'ASH is ready');
       setVoiceUi('sent','Voice captured. Sending…');
       $('composer').requestSubmit();
     }
@@ -1299,16 +2325,14 @@ async function exportConversation() {
         const order = await api('/api/payments/order', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
         });
-        if (typeof order.url !== 'string' || !order.url.startsWith('/') || order.url.startsWith('//')) {
+        if (!isLocalAssetUrl(order.url)) {
           addMessage('ash', 'Payment page URL was invalid.');
           return;
         }
         // The server appends an order-scoped capability token to Razorpay
-        // checkout URLs; only fall back to the session token if one is absent.
-        let url = location.origin + order.url;
-        if (!url.includes('token=')) {
-          url += (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(ASH_TOKEN);
-        }
+        // checkout URLs. The session token is never put in a URL: it would
+        // leak through history, logs and referrers.
+        const url = location.origin + order.url;
         if (window.ASHNative && typeof window.ASHNative.openCheckout === 'function') {
           if (!window.ASHNative.openCheckout(url)) addMessage('ash', 'Could not open the payment page.');
         } else if (!window.open(url, '_blank', 'noopener,noreferrer')) {
@@ -1515,8 +2539,10 @@ async function exportConversation() {
             provider: providerSelect.value, confirm: true,
           }),
         });
-        preview.src = result.url;
-        preview.hidden = false;
+        if (isLocalAssetUrl(result.url)) {
+          preview.src = result.url;
+          preview.hidden = false;
+        }
         status.textContent = result.history_saved
           ? `Image saved locally (${result.bytes} bytes) and added to private history.`
           : `Image saved locally (${result.bytes} bytes), but history could not be updated.`;
@@ -1528,6 +2554,15 @@ async function exportConversation() {
         updateDetails();
       }
     });
+  }
+
+  // Local server assets are same-origin paths; never javascript:, data:text or //host.
+  // Backslashes and control characters are rejected too: browsers normalise
+  // '/\evil.com' to '//evil.com' and would leave the origin.
+  function isLocalAssetUrl(value) {
+    if (typeof value !== 'string' || !value.startsWith('/')) return false;
+    if (value.startsWith('//')) return false;
+    return !/[\\\u0000-\u001f\u007f]/.test(value);
   }
 
   async function loadImageHistory(gallery, status, controls) {
@@ -1542,8 +2577,12 @@ async function exportConversation() {
       }
       images.forEach((item) => {
         const tile = document.createElement('article'); tile.className = 'image-tile';
+        const safeUrl = isLocalAssetUrl(item.url);
         const thumbnail = document.createElement('img');
-        thumbnail.src = item.url; thumbnail.alt = `Generated image: ${String(item.prompt || '').slice(0, 100)}`;
+        if (safeUrl) thumbnail.src = item.url;
+        thumbnail.alt = safeUrl
+          ? `Generated image: ${String(item.prompt || '').slice(0, 100)}`
+          : 'Generated image unavailable';
         thumbnail.loading = 'lazy'; tile.appendChild(thumbnail);
         const heading = document.createElement('h3');
         heading.textContent = `${item.provider} · ${item.size}`; tile.appendChild(heading);
@@ -1567,8 +2606,15 @@ async function exportConversation() {
           }
           controls.prompt.focus(); status.textContent = 'Prompt loaded. Review it and confirm before sending.';
         });
-        const download = document.createElement('a'); download.href = item.url;
-        download.download = item.filename; download.textContent = 'Open image';
+        const download = document.createElement('a');
+        if (safeUrl) {
+          download.href = item.url;
+          download.download = item.filename;
+          download.textContent = 'Open image';
+        } else {
+          download.textContent = 'Image unavailable';
+          download.setAttribute('aria-disabled', 'true');
+        }
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
         remove.addEventListener('click', () => {
           const confirmDelete = document.createElement('button');
@@ -1596,6 +2642,298 @@ async function exportConversation() {
     }
   }
 
+  // ========================================================================
+  // Repository Intelligence dashboard
+  // ========================================================================
+
+  async function loadRepositoryWorkspace() {
+    const box = $('workspaceData');
+    if (STATIC_PREVIEW) {
+      box.replaceChildren(card('Static preview', previewNotice()));
+      return;
+    }
+    box.replaceChildren(card('Loading repository intelligence', 'Reading connected repositories and token usage…'));
+
+    try {
+      const [repos, usage, providers] = await Promise.all([
+        api('/api/repos'),
+        api('/api/token-optimizer/usage'),
+        api('/api/token-optimizer/providers'),
+      ]);
+      if (!currentScreenIs('repositories', screenRenderToken)) return;
+      box.replaceChildren();
+
+      // Section 1: Connect a repository
+      const connectSection = document.createElement('section');
+      connectSection.className = 'sog-card';
+      const connectHeading = document.createElement('h3');
+      connectHeading.textContent = 'Connect a GitHub repository';
+      connectSection.appendChild(connectHeading);
+      const connectBody = document.createElement('div');
+      connectBody.style.display = 'grid';
+      connectBody.style.gap = '10px';
+      connectBody.style.gridTemplateColumns = '1fr';
+
+      const ownerInput = document.createElement('input');
+      ownerInput.placeholder = 'owner (e.g. ash-assistant)';
+      ownerInput.maxLength = 100;
+      const repoInput = document.createElement('input');
+      repoInput.placeholder = 'repository (e.g. ASH)';
+      repoInput.maxLength = 100;
+      const tokenInput = document.createElement('input');
+      tokenInput.type = 'password';
+      tokenInput.placeholder = 'GitHub personal access token (optional, for private repos)';
+      tokenInput.maxLength = 200;
+      const connectBtn = document.createElement('button');
+      connectBtn.type = 'button';
+      connectBtn.className = 'sog-btn primary';
+      connectBtn.textContent = 'Connect repository';
+      const connectStatus = document.createElement('p');
+      connectStatus.className = 'note';
+      connectStatus.setAttribute('role', 'status');
+
+      connectBtn.addEventListener('click', async () => {
+        const owner = ownerInput.value.trim();
+        const repo = repoInput.value.trim();
+        const token = tokenInput.value.trim() || undefined;
+        if (!owner || !repo) {
+          connectStatus.textContent = 'Owner and repository are required.';
+          connectStatus.className = 'note sog-feedback bad';
+          return;
+        }
+        connectBtn.disabled = true;
+        connectStatus.textContent = 'Connecting…';
+        try {
+          await api('/api/repos/connect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ full_name: `${owner}/${repo}`, token }),
+          });
+          connectStatus.textContent = `Connected ${owner}/${repo}. Tokens are stored on this device only.`;
+          connectStatus.className = 'note sog-feedback good';
+          ownerInput.value = ''; repoInput.value = ''; tokenInput.value = '';
+          loadRepositoryWorkspace();
+        } catch (error) {
+          connectStatus.textContent = 'Connection failed: ' + error.message;
+          connectStatus.className = 'note sog-feedback bad';
+        } finally {
+          connectBtn.disabled = false;
+        }
+      });
+
+      connectBody.append(ownerInput, repoInput, tokenInput, connectBtn, connectStatus);
+      connectSection.appendChild(connectBody);
+      box.appendChild(connectSection);
+
+      // Section 2: Connected repositories
+      const reposSection = document.createElement('section');
+      reposSection.className = 'sog-card';
+      const reposHeading = document.createElement('h3');
+      reposHeading.textContent = 'Connected repositories';
+      reposSection.appendChild(reposHeading);
+      const reposList = document.createElement('div');
+      reposList.id = 'reposList';
+      reposList.className = 'data-list';
+      reposSection.appendChild(reposList);
+      box.appendChild(reposSection);
+
+      const repoArray = Array.isArray(repos.repos) ? repos.repos : [];
+      if (!repoArray.length) {
+        reposList.appendChild(card('No connected repositories', 'Connect a GitHub repository above. Public repositories work without a token; private repositories require an explicitly authorized GitHub token.'));
+      } else {
+        repoArray.forEach((repo) => {
+          const node = document.createElement('article');
+          node.className = 'data-card repo-card';
+          const statusColor = repo.index_status === 'indexed' ? 'var(--sog-green)' : repo.index_status === 'indexing' ? 'var(--sog-cyan)' : 'var(--muted)';
+          node.innerHTML = `
+            <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+              <b style="font-size:15px">${escapeHtml(repo.full_name || repo.name)}</b>
+              <span class="pill" style="font-size:11px;padding:4px 8px;border:1px solid ${statusColor};color:${statusColor};border-radius:999px">${repo.private ? 'private' : 'public'} · ${escapeHtml(String(repo.index_status || 'idle'))}</span>
+              ${repo.token_configured ? '<span class="pill" style="font-size:11px;padding:4px 8px;border:1px solid var(--sog-border);color:var(--muted);border-radius:999px">token set</span>' : ''}
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:8px">
+              <span><b>Files indexed:</b> ${Number(repo.file_count) || 0}</span>
+              <span><b>Branch:</b> ${escapeHtml(repo.default_branch || 'main')}</span>
+              <span><b>Language:</b> ${escapeHtml(repo.language || '—')}</span>
+              <span><b>Progress:</b> ${Math.max(0, Math.min(100, Number(repo.progress) || 0))}%</span>
+            </div>
+          `;
+          const actions = document.createElement('div');
+          actions.className = 'sog-row';
+          actions.style.gap = '8px';
+          const refreshBtn = document.createElement('button');
+          refreshBtn.type = 'button'; refreshBtn.className = 'sog-btn'; refreshBtn.textContent = 'Refresh status';
+          const indexBtn = document.createElement('button');
+          indexBtn.type = 'button'; indexBtn.className = 'sog-btn'; indexBtn.textContent = repo.index_status === 'indexed' ? 'Re-index' : 'Index now';
+          const disconnectBtn = document.createElement('button');
+          disconnectBtn.type = 'button'; disconnectBtn.className = 'sog-btn bad'; disconnectBtn.textContent = 'Disconnect';
+
+          refreshBtn.addEventListener('click', async () => {
+            refreshBtn.disabled = true;
+            try {
+              await api('/api/repos/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ full_name: repo.full_name }) });
+              loadRepositoryWorkspace();
+            } catch (error) { addMessage('ash', 'Refresh failed: ' + error.message); } finally { refreshBtn.disabled = false; }
+          });
+          indexBtn.addEventListener('click', async () => {
+            indexBtn.disabled = true;
+            try {
+              await api('/api/repos/index', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ full_name: repo.full_name }) });
+              loadRepositoryWorkspace();
+            } catch (error) { addMessage('ash', 'Indexing failed: ' + error.message); } finally { indexBtn.disabled = false; }
+          });
+          disconnectBtn.addEventListener('click', async () => {
+            if (!confirm(`Disconnect ${repo.full_name} and remove its indexed data?`)) return;
+            disconnectBtn.disabled = true;
+            try {
+              await api('/api/repos/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ full_name: repo.full_name }) });
+              loadRepositoryWorkspace();
+            } catch (error) { addMessage('ash', 'Disconnect failed: ' + error.message); } finally { disconnectBtn.disabled = false; }
+          });
+          actions.append(refreshBtn, indexBtn, disconnectBtn);
+          node.appendChild(actions);
+          reposList.appendChild(node);
+        });
+      }
+
+      // Section 3: Token usage
+      const tokenSection = document.createElement('section');
+      tokenSection.className = 'sog-card';
+      const tokenHeading = document.createElement('h3');
+      tokenHeading.textContent = 'Token usage & optimization';
+      tokenSection.appendChild(tokenHeading);
+      const tokenBody = document.createElement('div');
+      const totals = usage.totals || {};
+      const cache = usage.cache_effectiveness || {};
+      tokenBody.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px">
+          <div class="sog-component" style="padding:10px">
+            <div style="font-size:11px;color:var(--muted);text-transform:uppercase">Total tokens</div>
+            <div style="font-size:20px;font-variant-numeric:tabular-nums">${Number(totals.total_tokens) || 0}</div>
+          </div>
+          <div class="sog-component" style="padding:10px">
+            <div style="font-size:11px;color:var(--muted);text-transform:uppercase">Input tokens</div>
+            <div style="font-size:20px;font-variant-numeric:tabular-nums">${Number(totals.input_tokens) || 0}</div>
+          </div>
+          <div class="sog-component" style="padding:10px">
+            <div style="font-size:11px;color:var(--muted);text-transform:uppercase">Output tokens</div>
+            <div style="font-size:20px;font-variant-numeric:tabular-nums">${Number(totals.output_tokens) || 0}</div>
+          </div>
+          <div class="sog-component" style="padding:10px">
+            <div style="font-size:11px;color:var(--muted);text-transform:uppercase">Cached input</div>
+            <div style="font-size:20px;font-variant-numeric:tabular-nums">${Number(totals.cached_input_tokens) || 0}</div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
+          <span style="margin-right:12px"><b>Cache hit rate:</b> ${Number(cache.cache_ratio_percent) || 0}%</span>
+          <span style="margin-right:12px"><b>Requests:</b> ${Number(totals.requests) || 0}</span>
+          <span><b>Estimated cost:</b> $${(Number(totals.estimated_usd) || 0).toFixed(4)}</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted)">Token figures are estimates from provider-reported usage where available, otherwise character-based estimation. Actual billing depends on your provider.</div>
+      `;
+      tokenSection.appendChild(tokenBody);
+      box.appendChild(tokenSection);
+
+      // Section 4: Provider usage
+      const provSection = document.createElement('section');
+      provSection.className = 'sog-card';
+      const provHeading = document.createElement('h3');
+      provHeading.textContent = 'Provider usage';
+      provSection.appendChild(provHeading);
+      const provBody = document.createElement('div');
+      const provMap = usage.providers || {};
+      const provEntries = Object.entries(provMap);
+      if (!provEntries.length) {
+        provBody.textContent = 'No provider usage recorded yet.';
+      } else {
+        provEntries.forEach(([pid, entry]) => {
+          const row = document.createElement('div');
+          row.className = 'trace-row';
+          row.style.padding = '6px 0';
+          row.style.borderBottom = '1px solid var(--sog-border)';
+          const left = document.createElement('span');
+          left.textContent = pid;
+          const right = document.createElement('span');
+          right.style.fontFamily = 'ui-monospace, monospace';
+          right.style.fontSize = '12px';
+          right.textContent = `${entry.input_tokens || 0} in / ${entry.output_tokens || 0} out · ${entry.requests || 0} req · ${entry.errors || 0} err`;
+          row.append(left, right);
+          provBody.appendChild(row);
+        });
+      }
+      provSection.appendChild(provBody);
+      box.appendChild(provSection);
+
+      // Section 5: Cross-repository search
+      const searchSection = document.createElement('section');
+      searchSection.className = 'sog-card';
+      const searchHeading = document.createElement('h3');
+      searchHeading.textContent = 'Search across repositories';
+      searchSection.appendChild(searchHeading);
+      const searchBody = document.createElement('div');
+      searchBody.style.display = 'grid';
+      searchBody.style.gap = '10px';
+      const searchInput = document.createElement('input');
+      searchInput.placeholder = 'Search files and symbols across connected repositories';
+      searchInput.maxLength = 200;
+      const searchBtn = document.createElement('button');
+      searchBtn.type = 'button';
+      searchBtn.className = 'sog-btn primary';
+      searchBtn.textContent = 'Search';
+      const searchResults = document.createElement('div');
+      searchResults.id = 'repoSearchResults';
+      searchResults.className = 'data-list';
+      searchBtn.addEventListener('click', async () => {
+        const q = searchInput.value.trim();
+        if (!q) { searchResults.replaceChildren(card('Enter a query to search.')); return; }
+        searchBtn.disabled = true;
+        searchResults.replaceChildren(card('Searching…', 'Querying connected repositories…'));
+        try {
+          const data = await api('/api/repos/search?query=' + encodeURIComponent(q));
+          if (!currentScreenIs('repositories', screenRenderToken)) return;
+          searchResults.replaceChildren();
+          const results = Array.isArray(data.results) ? data.results : [];
+          if (!results.length) {
+            searchResults.appendChild(card('No matches', 'No files matched your query across connected repositories.'));
+          } else {
+            results.slice(0, 20).forEach((r) => {
+              const node = document.createElement('div');
+              node.className = 'trace-row';
+              node.style.padding = '6px 0';
+              node.style.borderBottom = '1px solid var(--sog-border)';
+              const left = document.createElement('span');
+              left.textContent = `${r.repository} › ${r.path}`;
+              const right = document.createElement('span');
+              right.style.fontSize = '11px';
+              right.style.color = 'var(--muted)';
+              right.textContent = `score ${r.score || 0}`;
+              node.append(left, right);
+              searchResults.appendChild(node);
+            });
+          }
+        } catch (error) {
+          searchResults.replaceChildren(card('Search unavailable', error.message));
+        } finally {
+          searchBtn.disabled = false;
+        }
+      });
+      searchBody.append(searchInput, searchBtn, searchResults);
+      searchSection.appendChild(searchBody);
+      box.appendChild(searchSection);
+
+    } catch (error) {
+      if (!currentScreenIs('repositories', screenRenderToken)) return;
+      box.replaceChildren(card('Unable to load repository dashboard', error.message));
+    }
+  }
+
+  function escapeHtml(text) {
+    if (typeof text !== 'string') return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
   $('themeToggle').addEventListener('click', () => {
     applyTheme(!document.body.classList.contains('light'));
   });
@@ -1619,6 +2957,7 @@ async function exportConversation() {
     refresh();
     loadPersonality();
     loadImageProviders();
+    loadConversations();
     window.setInterval(() => { if (!document.hidden) refresh(); }, 60000);
   } else {
     addMessage('ash', previewNotice());

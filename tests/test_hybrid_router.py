@@ -51,6 +51,91 @@ def test_offline_error_when_everything_fails():
         raise AssertionError("expected ProviderError")
 
 
+def test_total_failure_does_not_claim_missing_local_fallback():
+    gemini = _fake_provider("gemini", error=Exception("boom"))
+    router = pl.LLMRouter(priority=["gemini"], providers=[gemini])
+    router.providers = {"gemini": gemini}
+    with pytest.raises(pl.ProviderError) as info:
+        router.chat([{"role": "user", "content": "hi"}])
+    text = str(info.value)
+    assert "No local AI server" in text
+    assert "(offline)" not in text
+
+
+def test_total_failure_reports_local_provider_that_was_tried():
+    gemini = _fake_provider("gemini", error=Exception("boom"))
+    ollama = _fake_provider("ollama", error=Exception("local down"))
+    ollama.privacy = "local"
+    router = pl.LLMRouter(priority=["gemini", "ollama"],
+                          providers=[gemini, ollama])
+    router.providers = {"gemini": gemini, "ollama": ollama}
+    with pytest.raises(pl.ProviderError) as info:
+        router.chat([{"role": "user", "content": "hi"}])
+    text = str(info.value)
+    assert "Local AI was tried too (ollama)" in text
+    assert "No local AI server" not in text
+    assert "(offline)" not in text
+
+
+def test_stream_total_failure_uses_the_same_honest_message():
+    gemini = _fake_provider("gemini")
+    gemini.stream.side_effect = Exception("boom")
+    router = pl.LLMRouter(priority=["gemini"], providers=[gemini])
+    router.providers = {"gemini": gemini}
+    with pytest.raises(pl.ProviderError) as info:
+        list(router.chat_stream([{"role": "user", "content": "hi"}]))
+    text = str(info.value)
+    assert "All providers failed" in text
+    assert "No local AI server" in text
+    assert "(offline)" not in text
+
+
+def test_stream_empty_candidate_falls_back_and_is_reported():
+    empty = _fake_provider("gemini")
+    empty.stream.return_value = iter([])
+    backup = _fake_provider("groq")
+    backup.stream.return_value = iter(["ok"])
+    router = pl.LLMRouter(priority=["gemini", "groq"],
+                          providers=[empty, backup])
+    router.providers = {"gemini": empty, "groq": backup}
+    assert list(router.chat_stream([{"role": "user", "content": "hi"}])) == ["ok"]
+
+
+def test_stream_records_one_request_for_non_streaming_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASH_QUOTA_FILE", str(tmp_path / "quota.json"))
+
+    class PlainProvider:
+        name = "plain"
+        privacy = "public"
+
+        def is_available(self):
+            return True
+
+        def chat(self, messages, **kwargs):
+            return "ok"
+
+    provider = PlainProvider()
+    router = pl.LLMRouter(priority=["plain"], providers=[provider])
+    router.providers = {"plain": provider}
+    assert list(router.chat_stream([{"role": "user", "content": "hi"}])) == ["ok"]
+    manager = pq.QuotaManager(path=tmp_path / "quota.json")
+    # _call records the request; the stream wrapper must not record it again.
+    assert manager.usage("plain")["requests"] == 1
+
+
+def test_stream_all_empty_is_not_reported_as_missing_provider():
+    empty = _fake_provider("gemini")
+    empty.stream.return_value = iter([])
+    router = pl.LLMRouter(priority=["gemini"], providers=[empty])
+    router.providers = {"gemini": empty}
+    with pytest.raises(pl.ProviderError) as info:
+        list(router.chat_stream([{"role": "user", "content": "hi"}]))
+    text = str(info.value)
+    assert "empty response" in text
+    assert "[invalid_response]" in text
+    assert "No providers are available" not in text
+
+
 def test_429_sets_cooldown_and_records_quota(monkeypatch, tmp_path):
     import providers.llm as llmmod
 

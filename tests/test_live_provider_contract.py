@@ -33,9 +33,12 @@ def test_at_least_one_provider_is_available():
 
 
 def test_single_turn_roundtrip():
+    # 256 leaves room for hidden reasoning: on reasoning models (e.g.
+    # gpt-oss on Groq) a 16-token budget can be consumed before any visible
+    # content, which is an upstream empty response, not a parsing bug.
     reply = pl.chat(
         [{"role": "user", "content": "Reply with exactly the text ASH_OK"}],
-        max_tokens=16,
+        max_tokens=256,
         timeout=60,
     )
     assert isinstance(reply, str) and reply.strip()

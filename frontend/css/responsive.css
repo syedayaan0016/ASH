@@ -4,8 +4,11 @@
       transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
   /* Manual Reduce-motion setting mirrors the OS media query above. */
-  body.reduce-motion, html.reduce-motion body { animation: none !important;
-    transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  body.reduce-motion, html.reduce-motion body,
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after,
+  html.reduce-motion body *, html.reduce-motion body *::before, html.reduce-motion body *::after {
+    animation: none !important; transition-duration: .01ms !important;
+    scroll-behavior: auto !important; }
   /* Static fallback: no backdrop filter, no motion, opaque controls. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .lg-glass { background: var(--surface); box-shadow: var(--shadow); }
@@ -16,7 +19,8 @@
 
   @media (max-width: 860px) {
     body { overflow: hidden; }
-    .app { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1 1 auto; }
+    .app { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1 1 auto;
+      padding: calc(8px + env(safe-area-inset-top)) 8px 8px; }
     .sidebar { flex: 0 0 auto; flex-direction: row; align-items: center;
       gap: 6px; padding: 8px; overflow: hidden; border-radius: 22px; }
     .sidebar > * { flex: none; }
@@ -51,15 +55,21 @@
     .sidebar .nav { display: none; }
     .app { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
     .composer { margin-bottom: 8px; }
+    /* Every screen plus "More" lives here, so the strip scrolls instead of
+       wrapping when the buttons cannot all fit at a 44px touch width. A fixed
+       column count silently pushed the last tabs onto a second row. */
     .tabbar {
-      display: grid; grid-template-columns: repeat(7, minmax(0,1fr));
+      display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden;
+      overscroll-behavior-x: contain; scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
       position: fixed; left: 8px; right: 8px;
       bottom: calc(8px + env(safe-area-inset-bottom, 0px));
       z-index: 5; padding: 4px; border-radius: 999px;
     }
+    .tabbar::-webkit-scrollbar { display: none; }
     .tabbar button {
-      min-height: 48px; min-width: 0; border: 0; background: transparent; border-radius: 999px;
-      display: grid; place-items: center; gap: 1px; font-size: 17px; color: var(--muted); padding: 6px 2px;
+      flex: 1 0 44px; min-height: 48px; min-width: 0; border: 0; background: transparent; border-radius: 999px;
+      display: grid; place-items: center; gap: 1px; font-size: 17px; color: var(--muted); padding: 6px 4px;
     }
     .tabbar button small { font-size: 10px; letter-spacing: 0; white-space: nowrap; }
     .tabbar button[aria-current="page"] { color: var(--text); background: rgba(79, 195, 255, 0.14); }
@@ -96,6 +106,19 @@
     .sog-stepper .sog-step-value { flex: 1; }
     .image-actions { flex-direction: column; }
     .image-actions .sog-btn, .image-actions button, .image-actions a { width: 100%; justify-content: center; }
+    .trace-row { gap: 8px; flex-wrap: wrap; }
+    .trace-row span:last-child { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+    .data-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .data-card details pre { max-width: 100%; }
+    .msg-image { max-width: 100%; }
+    /* Touch targets: the compact chat controls are the smallest in the app
+       and were below the 44px minimum on phones. */
+    .msg-action { min-height: 44px; padding: 10px 16px; font-size: 12px; }
+    .code-copy { min-height: 40px; padding: 8px 12px; }
+    .attach-remove { min-width: 36px; min-height: 36px; font-size: 18px; }
+    .attach-chip { max-width: 100%; overflow-wrap: anywhere; }
+    .attach-image-name { max-width: 45vw; }
+    .conversation-actions .sog-btn { min-height: 44px; }
   }
   @media (max-width: 420px) {
     .chat-header { align-items: flex-start; }
@@ -108,11 +131,8 @@
     .orb-wrap { flex-direction: column; align-items: flex-start; }
   }
 
-  /* Very narrow phones: keep every tab target at least 44px wide. */
-  @media (max-width: 340px) {
-    .tabbar { grid-template-columns: none; grid-auto-flow: column;
-      grid-auto-columns: minmax(44px, 1fr); overflow-x: auto; }
-  }
+  /* Very narrow phones: the tab strip already scrolls horizontally, so no
+     further layout change is needed; keep the buttons at a touchable width. */
 
 /* Mobile sheet shows the shared nav overflow (Settings/Automation). */
 body.panels-open .nav-overflow { display: grid; }

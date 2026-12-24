@@ -6,8 +6,9 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 PORT="${ASH_CHECK_PORT:-8796}"
-TMP="${TMPDIR:-/tmp}/ash-launch-check"
-mkdir -p "$TMP"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/ash-launch-check.XXXXXX")" \
+  || { echo "cannot create temp directory"; exit 1; }
+trap 'rm -rf "$TMP"' EXIT
 FAIL=0
 step() { printf '\n== %s ==\n' "$1"; }
 
@@ -55,7 +56,7 @@ step "packaging"
 step "UI smoke (loopback $PORT)"
 python3 ash.py ui --port "$PORT" > "$TMP/ui.log" 2>&1 &
 PID=$!
-cleanup() { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }
+cleanup() { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 for i in 1 2 3 4 5 6 7 8 9 10; do
   sleep 1

@@ -1,0 +1,37 @@
+== auth/rate/origin controls ==
+364:    def _origin_allowed(self) -> bool:
+382:    def _server_control_authorized(self) -> bool:
+411:    def _reject_cross_site(self) -> bool:
+454:    def _session_authorized(self) -> bool:
+492:    def _take_api_limit(self, path: str) -> bool:
+530:    def _audit(self, event: str, outcome: str = "success") -> None:
+== permission model ==
+17:class PermissionLevel(str, Enum):
+37:_NEVER_AUTO = frozenset({
+69:def classify_tool(name: str, description: str = "", *,
+163:    def requires_approval(self, level: PermissionLevel) -> bool:
+164:        if level in _NEVER_AUTO:
+170:    def check(self, request: ApprovalRequest, approvals: dict | None = None) -> str:
+== orchestrator approval ==
+21:    ApprovalRequired,
+46:STEP_STATUSES = ("success", "failed", "skipped", "cancelled", "waiting_approval")
+263:    def _run_step(self, step: Step, plan: ExecutionPlan, task_id: str,
+310:        except ApprovalRequired:
+311:            result["status"] = "waiting_approval"
+312:            result["approval_request"] = request.public_dict()
+414:                           or step_results[step.id].get("status") == "waiting_approval"]
+422:                            self._run_step, step, plan, task_id, approvals,
+438:                if any(result.get("status") == "waiting_approval"
+446:                   if result.get("status") == "waiting_approval"]
+477:            "approval_requests": [result.get("approval_request")
+479:                                  if result.get("status") == "waiting_approval"],
+== safety proposal root ==
+5:PROPOSAL_ROOT = PROJECT_ROOT / "automation" / "proposals"
+15:def check_proposal_path(relative_path):
+31:        proposal_root = PROPOSAL_ROOT.resolve()
+47:def iter_proposal_files(root=None):
+54:    root = Path(root) if root is not None else PROPOSAL_ROOT
+== approval workflow ==
+144:def decide_proposal(relative_path, decision, state_path=None):
+196:def apply_approved_proposal(relative_path, state_path=None):
+250:def review_proposals():

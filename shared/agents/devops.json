@@ -1,0 +1,16 @@
+{
+  "id": "devops",
+  "name": "DEVOPS",
+  "description": "Deployment and infrastructure specialist. Manages local-first deployment, packaging, daemon lifecycle and recovery on Android/Termux/proot. No cloud spend, no paid dependencies.",
+  "specialization": "devops",
+  "capabilities": ["packaging", "daemon-lifecycle", "recovery", "deployment", "infrastructure"],
+  "harnesses": ["ash", "opencode", "codex"],
+  "required_providers": ["coding"],
+  "tools": ["read", "write", "test", "shell", "network"],
+  "context_scope": ["project_instructions", "architecture_docs", "task", "agent_results"],
+  "source": "shared",
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "gate_role": false,
+  "legacy_role": null
+}

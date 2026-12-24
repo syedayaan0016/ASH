@@ -301,7 +301,10 @@ def test_all_providers_failing_reports_offline():
     with pytest.raises(pl.ProviderError) as info:
         router.chat([{"role": "user", "content": "hi"}])
     assert "All providers failed" in str(info.value)
-    assert "offline" in str(info.value)
+    # The message must not assert a network state it cannot know; it names
+    # the missing local fallback instead.
+    assert "No local AI server" in str(info.value)
+    assert "(offline)" not in str(info.value)
 
 
 def test_no_provider_available_message():

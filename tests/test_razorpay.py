@@ -159,3 +159,11 @@ def test_fetch_payment_uses_get(monkeypatch):
     assert razorpay.fetch_payment("pay_test_1")["status"] == "captured"
     assert captured["method"] == "GET"
     assert captured["url"].endswith("/pay_test_1")
+
+
+def test_fetch_payment_rejects_path_shaped_id(monkeypatch):
+    calls = []
+    monkeypatch.setattr(razorpay.requests, "request", lambda *a, **k: calls.append(a))
+    with pytest.raises(gateway.PaymentError):
+        razorpay.fetch_payment("../orders/order_1")
+    assert calls == []

@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "id": "android-build",
+      "studio": "development",
+      "label": "Android app development",
+      "description": "Create, build, install and debug Android apps on this phone.",
+      "keywords": ["android", "apk", "kotlin", "gradle", "app", "application", "flutter", "compose"],
+      "tool_patterns": ["miniapp_", "android", "terminal_", "get_skill$"],
+      "server_hints": ["extension_android-dev", "mini_app_developer_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "code-analysis",
+      "studio": "development",
+      "label": "Code and APK analysis",
+      "description": "Reverse-engineer, inspect and debug authorised code and binaries.",
+      "keywords": ["analyze", "analyse", "reverse", "decompile", "apk analysis", "binary", "debug", "disassemble"],
+      "tool_patterns": ["rea_", "search", "xref", "decompile", "function", "string"],
+      "server_hints": ["rea"],
+      "permission": "read"
+    },
+    {
+      "id": "browser-qa",
+      "studio": "development",
+      "label": "Browser testing and QA",
+      "description": "Open a web build, interact with it and read console or network errors.",
+      "keywords": ["browser", "web", "qa", "test", "website", "page", "console", "click"],
+      "tool_patterns": ["browser_"],
+      "server_hints": ["browser_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "image-generation",
+      "studio": "creative",
+      "label": "Image generation",
+      "description": "Create or edit images for a project.",
+      "keywords": ["image", "picture", "illustration", "thumbnail", "visual", "asset", "frame"],
+      "tool_patterns": ["generate_image$", "flow_generate_image", "studio_generate_assets", "yt_generate_thumbnail"],
+      "server_hints": ["google_flow_mcp", "extension_2d-video-editing-studio"],
+      "permission": "write"
+    },
+    {
+      "id": "video-generation",
+      "studio": "creative",
+      "label": "Video generation",
+      "description": "Generate short video clips from text, images or references.",
+      "keywords": ["video", "clip", "animate", "animation", "b-roll", "scene", "reel", "short"],
+      "tool_patterns": ["flow_generate_video", "deepx_generate_video", "yt_generate_video", "generate_video$"],
+      "server_hints": ["google_flow_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "video-editing",
+      "studio": "creative",
+      "label": "Video editing and post-production",
+      "description": "Combine, trim, caption and polish video clips.",
+      "keywords": ["edit", "combine", "trim", "caption", "subtitle", "cut", "polish", "montage"],
+      "tool_patterns": ["combine_video", "edit_video", "extract_frame", "video_to_gif", "upscale_video", "clippolish"],
+      "server_hints": ["extension_2d-video-editing-studio", "extension_clippolish"],
+      "permission": "write"
+    },
+    {
+      "id": "voiceover",
+      "studio": "creative",
+      "label": "Voiceover",
+      "description": "Synthesise narration for a video.",
+      "keywords": ["voice", "narration", "voiceover", "speech", "audio", "tts"],
+      "tool_patterns": ["voice", "speak", "cartesia", "tts"],
+      "server_hints": ["extension_2d-video-editing-studio"],
+      "permission": "write"
+    },
+    {
+      "id": "3d-asset",
+      "studio": "creative",
+      "label": "3D asset creation",
+      "description": "Model, texture and animate 3D assets.",
+      "keywords": ["3d", "model", "mesh", "blender", "asset", "vehicle", "character", "rig", "animation"],
+      "tool_patterns": ["blender", "3d", "mesh", "render"],
+      "server_hints": ["extension_blender-forge", "extension_trendy-3d-animation"],
+      "permission": "write"
+    },
+    {
+      "id": "document-processing",
+      "studio": "creative",
+      "label": "Document analysis",
+      "description": "Read and summarise long documents.",
+      "keywords": ["document", "pdf", "docx", "summarize", "summarise", "deepdoc"],
+      "tool_patterns": ["doc", "pdf", "summary", "read"],
+      "server_hints": ["extension_deepdoc"],
+      "permission": "read"
+    },
+    {
+      "id": "youtube-publish",
+      "studio": "social",
+      "label": "YouTube publishing",
+      "description": "Upload, schedule and publish videos to YouTube Studio.",
+      "keywords": ["youtube", "upload", "publish", "video post", "channel"],
+      "tool_patterns": ["yt_publish", "yt_upload", "yt_update_video", "yt_schedule"],
+      "server_hints": ["extension_youtube-automation"],
+      "permission": "publish"
+    },
+    {
+      "id": "youtube-seo",
+      "studio": "social",
+      "label": "YouTube SEO and packaging",
+      "description": "Write titles, descriptions, tags, thumbnails and audit them.",
+      "keywords": ["seo", "title", "description", "tags", "thumbnail", "youtube metadata", "keywords"],
+      "tool_patterns": ["yt_audit_seo", "yt_keyword_research", "yt_creative_autopilot", "yt_channel_profile", "yt_content_plan", "yt_generate_thumbnail"],
+      "server_hints": ["extension_youtube-automation"],
+      "permission": "write"
+    },
+    {
+      "id": "youtube-analytics",
+      "studio": "social",
+      "label": "YouTube analytics",
+      "description": "Read channel performance and audience insights.",
+      "keywords": ["analytics", "views", "watch time", "subscribers", "insights", "performance"],
+      "tool_patterns": ["yt_analytics", "yt_audience_insights", "yt_competitor_analysis"],
+      "server_hints": ["extension_youtube-automation"],
+      "permission": "read"
+    },
+    {
+      "id": "instagram",
+      "studio": "social",
+      "label": "Instagram automation",
+      "description": "Prepare and manage Instagram content.",
+      "keywords": ["instagram", "insta", "reel", "story", "grid"],
+      "tool_patterns": ["instagram", "ig_"],
+      "server_hints": ["extension_instagram-automation"],
+      "permission": "publish"
+    },
+    {
+      "id": "facebook-meta",
+      "studio": "social",
+      "label": "Facebook and Meta suite",
+      "description": "Manage Facebook pages and Meta business assets.",
+      "keywords": ["facebook", "meta", "page", "business suite"],
+      "tool_patterns": ["facebook", "meta_", "fb_"],
+      "server_hints": ["extension_facebook-automation", "extension_meta-suite-automation"],
+      "permission": "publish"
+    },
+    {
+      "id": "web-browse",
+      "studio": "automation",
+      "label": "Browser automation",
+      "description": "Open pages, click, fill forms, read content and take screenshots.",
+      "keywords": ["browse", "website", "web", "open url", "form", "screenshot", "automate"],
+      "tool_patterns": ["browser_"],
+      "server_hints": ["browser_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "web-research",
+      "studio": "automation",
+      "label": "Research and data collection",
+      "description": "Read pages, collect links and extract information.",
+      "keywords": ["research", "search", "collect", "scrape", "read page", "information", "compare"],
+      "tool_patterns": ["browser_get_page_text", "browser_read_page", "browser_read_network", "yt_competitor_analysis"],
+      "server_hints": ["browser_mcp"],
+      "permission": "read"
+    },
+    {
+      "id": "notes",
+      "studio": "automation",
+      "label": "Notes and lists",
+      "description": "Read and edit the user's notes and to-do lists.",
+      "keywords": ["note", "todo", "to-do", "list", "memo", "remember"],
+      "tool_patterns": ["notes_"],
+      "server_hints": ["notes_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "terminal",
+      "studio": "automation",
+      "label": "Terminal sessions",
+      "description": "Run commands in an in-app terminal session.",
+      "keywords": ["terminal", "shell", "command", "run script", "git"],
+      "tool_patterns": ["terminal_"],
+      "server_hints": ["terminal_mcp"],
+      "permission": "write"
+    },
+    {
+      "id": "scheduling",
+      "studio": "automation",
+      "label": "Scheduled automation",
+      "description": "Schedule recurring or one-off jobs.",
+      "keywords": ["schedule", "remind", "timer", "cron", "every day", "later"],
+      "tool_patterns": ["automation_", "timer", "schedule"],
+      "server_hints": ["automation"],
+      "permission": "write"
+    },
+    {
+      "id": "ui-design",
+      "studio": "development",
+      "label": "UI design generation",
+      "description": "Generate interface designs and frontend code.",
+      "keywords": ["ui", "design", "screen", "layout", "frontend", "mockup"],
+      "tool_patterns": ["stitch_"],
+      "server_hints": ["stitch"],
+      "permission": "write"
+    },
+    {
+      "id": "github",
+      "studio": "development",
+      "label": "GitHub platform",
+      "description": "Browse repositories, code, issues, PRs and workflows via the GitHub MCP server.",
+      "keywords": ["github", "issue", "pull request", "pr", "repository", "workflow"],
+      "server_hints": ["github-mcp-server"],
+      "permission": "read"
+    }
+  ]
+}

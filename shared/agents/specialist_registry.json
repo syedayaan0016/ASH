@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "updated": "2026-12-20",
+  "description": "Canonical specialist roster for ASH's shared multi-agent ecosystem. Roles sourced from 'workforce' keep their single canonical definition (and id) in automation/workforce/definitions.json; roles sourced from 'shared' are defined in shared/agents/<id>.json. Each agent id has exactly one canonical source to prevent configuration drift. Mission role names (ARCHITECT, BACKEND, ...) map to these canonical ids.",
+  "specialists": [
+    { "id": "software-architect", "source": "workforce", "mission_role": "ARCHITECT" },
+    { "id": "backend-developer", "source": "workforce", "mission_role": "BACKEND" },
+    { "id": "frontend-developer", "source": "workforce", "mission_role": "FRONTEND" },
+    { "id": "android-developer", "source": "workforce", "mission_role": "ANDROID" },
+    { "id": "test-engineer", "source": "workforce", "mission_role": "QA" },
+    { "id": "security-auditor", "source": "workforce", "mission_role": "SECURITY" },
+    { "id": "documentation-specialist", "source": "workforce", "mission_role": "DOCUMENTATION" },
+    { "id": "debugging-specialist", "source": "workforce", "mission_role": "DEBUGGER" },
+    { "id": "permission-auditor", "source": "workforce" },
+    { "id": "ui-ux-designer", "source": "workforce" },
+    { "id": "provider-specialist", "source": "workforce" },
+    { "id": "context-manager", "source": "workforce" },
+    { "id": "titan", "source": "shared", "mission_role": "TITAN" },
+    { "id": "sage", "source": "shared", "mission_role": "SAGE" },
+    { "id": "database", "source": "shared", "mission_role": "DATABASE" },
+    { "id": "devops", "source": "shared", "mission_role": "DEVOPS" },
+    { "id": "researcher", "source": "shared", "mission_role": "RESEARCHER" },
+    { "id": "optimizer", "source": "shared", "mission_role": "OPTIMIZER" },
+    { "id": "automation", "source": "shared", "mission_role": "AUTOMATION" }
+  ],
+  "gate_roles": ["titan", "sage"],
+  "notes": "TITAN orchestrates implementation but never implements itself and never bypasses SAGE. SAGE audits and approves but never implements. TITAN must not bypass SAGE."
+}

@@ -18,7 +18,12 @@
     const response = await fetch(path, merged);
     let data;
     try { data = await response.json(); }
-    catch { throw new Error('The local service returned an unreadable response.'); }
+    catch (error) {
+      // An aborted request must stay an AbortError so the UI can show
+      // "stopped" instead of a connection error.
+      if (error && error.name === 'AbortError') throw error;
+      throw new Error('The local service returned an unreadable response.');
+    }
     if (!response.ok) {
       const message = (data && (data.error || data.reply)) || `Request failed (${response.status}).`;
       throw new Error(message);

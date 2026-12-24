@@ -17,6 +17,7 @@ import secrets
 import socket
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
@@ -26,9 +27,13 @@ from automation.approval import decide_proposal, read_proposal, review_proposals
 from automation.task_manager import add_task
 from core import __version__
 from core.assistant import (
-    LAST_CONTEXT, chat, clear_conversation_history, handle_memory_command,
-    load_memory as load_conversation_history,
+    LAST_CONTEXT, chat, chat_stream, clear_conversation_history,
+    handle_memory_command, load_memory as load_conversation_history,
 )
+try:
+    from providers.llm import StreamInterrupted
+except Exception:  # noqa: BLE001 - streaming is optional; /api/chat stays usable
+    StreamInterrupted = None  # type: ignore[assignment]
 from core.memory import list_memories, load_profile
 
 _LEGACY_WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -54,6 +59,76 @@ STATIC_BYTES = {
 }
 MAX_BODY = 16_000
 SERVER_CONTROL_HEADER = "X-ASH-Server-Control"
+
+# Workforce run files are small JSON state records. Reads are bounded and
+# read-only; a malformed or oversized file is skipped, never served raw.
+_WORKFORCE_RUN_MAX_BYTES = 512_000
+_RUN_DONE_STATES = {"completed", "ok", "done"}
+_RUN_FAILED_STATES = {"failed", "error"}
+_RUN_ACTIVE_STATES = {"running", "in_progress", "pending", "queued"}
+
+
+def _workforce_runs_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "automation" / "state" / "workforce"
+
+
+def _recent_run_files(limit: int):
+    """Newest run files first; a vanished file never breaks the listing."""
+    def mtime(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+    try:
+        files = list(_workforce_runs_dir().glob("*.json"))
+    except OSError:
+        return []
+    return sorted(files, key=mtime, reverse=True)[:limit]
+
+
+def _load_workforce_run(run_file: Path):
+    """Return ``(summary, results)`` for one run file, or ``(None, {})``.
+
+    ``summary`` is the bounded, browser-safe view (no prompts or outputs);
+    ``results`` is the raw step map used for per-agent statistics.
+    """
+    try:
+        if run_file.stat().st_size > _WORKFORCE_RUN_MAX_BYTES:
+            return None, {}
+        data = json.loads(run_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None, {}
+    if not isinstance(data, dict):
+        return None, {}
+    results = data.get("results") if isinstance(data.get("results"), dict) else {}
+    legacy = data.get("steps") if isinstance(data.get("steps"), list) else []
+    if results:
+        records = [r for r in results.values() if isinstance(r, dict)]
+        total = len(results)
+    else:
+        records = [s for s in legacy if isinstance(s, dict)]
+        total = len(legacy)
+    statuses = [str(r.get("status") or "") for r in records]
+    updated = data.get("updated_at") or data.get("created_at")
+    if not updated:
+        try:
+            updated = datetime.fromtimestamp(
+                run_file.stat().st_mtime, timezone.utc
+            ).isoformat(timespec="seconds")
+        except OSError:
+            updated = None
+    summary = {
+        "id": data.get("run_id") or data.get("id") or run_file.stem,
+        "title": data.get("title") or run_file.stem,
+        "status": data.get("status") or "unknown",
+        "steps_total": total,
+        "steps_done": sum(1 for s in statuses if s in _RUN_DONE_STATES),
+        "steps_failed": sum(1 for s in statuses if s in _RUN_FAILED_STATES),
+        "steps_active": sum(1 for s in statuses if s in _RUN_ACTIVE_STATES),
+        "updated_at": updated,
+    }
+    return summary, results
+
 SERVER_CONTROL_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _IMAGE_CALLS = {}
 _IMAGE_LOCK = threading.Lock()
@@ -212,6 +287,23 @@ def index_html() -> str:
     return (WEB_DIR / "index.html").read_text(encoding="utf-8")
 
 
+def _mcp_hub():
+    """Lazy import so the UI still starts if the MCP hub is unavailable."""
+    from mcp_hub.service import get_hub
+    return get_hub()
+
+
+def _valid_task_id(value) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value))
+
+
+def _valid_approvals(value) -> bool:
+    return (isinstance(value, dict) and len(value) <= 50
+            and all(isinstance(key, str) and len(key) <= 200
+                    and isinstance(decision, bool)
+                    for key, decision in value.items()))
+
+
 def status_payload() -> dict:
     try:
         counts = {
@@ -242,6 +334,10 @@ def status_payload() -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f"ASH/{__version__}"
+    # Bound every socket operation: an idle or stalled client must not hold a
+    # request thread (or the conversation lock during an SSE write) forever.
+    # 120s is longer than any normal stream pause, shorter than "forever".
+    timeout = 120
 
     def log_message(self, format, *args):
         """Keep the terminal clean; the UI does not need request logs."""
@@ -325,6 +421,36 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, payload: dict):
         self._send(code, json.dumps(payload), "application/json; charset=utf-8")
 
+    def _send_sse_headers(self):
+        # No Content-Length: the body is a stream terminated by connection
+        # close (HTTP/1.0 default), so each frame is flushed as it arrives.
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        self.end_headers()
+
+    def _write_sse(self, event: str, payload: dict) -> bool:
+        """Write one SSE frame; False when the client has gone away.
+
+        ``close_connection`` cannot gate this: with the default HTTP/1.0
+        protocol it is True for the whole request, even while the client is
+        still reading. A failed write/flush is the disconnect signal.
+        """
+        frame = f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+        try:
+            self.wfile.write(frame.encode("utf-8"))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return False
+        return True
+
     def _session_authorized(self) -> bool:
         expected = getattr(self.server, "ash_session_token", "")
         supplied = self.headers.get("X-ASH-Token", "")
@@ -366,11 +492,21 @@ class Handler(BaseHTTPRequestHandler):
     def _take_api_limit(self, path: str) -> bool:
         limits = {
             "/api/chat": (12, 60),
+            "/api/chat/stream": (12, 60),
             "/api/images/generate": (IMAGE_RATE_LIMIT, IMAGE_RATE_WINDOW),
             "/api/payments/order": (5, 60),
             "/api/payments/retry": (5, 60),
             "/api/tasks": (30, 60),
             "/api/memory": (30, 60),
+            "/api/conversations/new": (10, 60),
+            "/api/conversations/open": (30, 60),
+            "/api/conversations/delete": (10, 60),
+            "/api/conversations/rename": (10, 60),
+            "/api/mcp/discover": (4, 60),
+            "/api/mcp/plan": (30, 60),
+            "/api/mcp/run": (10, 60),
+            "/api/mcp/resume": (10, 60),
+            "/api/mcp/call": (20, 60),
         }
         limit, window = limits.get(path, (180, 60))
         now = time.monotonic()
@@ -477,6 +613,11 @@ class Handler(BaseHTTPRequestHandler):
                     "currency": config["currency"],
                     "amount_minor": config["amount_minor"],
                     "live": config["live"],
+                    # Presence flags only: never key material.
+                    "stripe_key_set": config.get("stripe_key_set", False),
+                    "stripe_webhook_set": config.get("stripe_webhook_set", False),
+                    "razorpay_key_set": config.get("razorpay_key_set", False),
+                    "razorpay_webhook_set": config.get("razorpay_webhook_set", False),
                 })
             except Exception:
                 # Do not leak internal config/path details to the browser.
@@ -653,6 +794,56 @@ class Handler(BaseHTTPRequestHandler):
                 "providers": provider_st,
                 "quota": quota_snap,
             })
+        elif path == "/api/token-optimizer/usage":
+            from core.token_optimizer import DEFAULT_REPORTER
+            try:
+                self._json(200, DEFAULT_REPORTER.usage_report())
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Usage report unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/token-optimizer/cache":
+            from core.token_optimizer import DEFAULT_BENCHMARK
+            from core.token_optimizer.cache import DEFAULT_CACHE
+            try:
+                self._json(200, {"cache": DEFAULT_CACHE.stats(),
+                                 "benchmarks": list(DEFAULT_BENCHMARK.list().keys())})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Cache stats unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/token-optimizer/providers":
+            from core.token_optimizer.selector import ModelSelector
+            from providers.llm import provider_status
+            try:
+                selector = ModelSelector()
+                statuses = provider_status()
+                result = {}
+                for pid in statuses:
+                    st = statuses[pid]
+                    result[pid] = {
+                        "available": st.get("available"),
+                        "privacy": st.get("privacy"),
+                        "free_tier": st.get("free_tier"),
+                        "in_cooldown": st.get("in_cooldown"),
+                        "cooldown_remaining": st.get("cooldown_remaining"),
+                        "latency_ms": st.get("latency_ms"),
+                    }
+                self._json(200, {"providers": result})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Provider status unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/token-optimizer/benchmarks":
+            from core.token_optimizer import DEFAULT_BENCHMARK
+            try:
+                self._json(200, {"benchmarks": DEFAULT_BENCHMARK.list()})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Benchmarks unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/conversations":
+            from core.conversation_store import list_conversations
+            try:
+                self._json(200, list_conversations())
+            except OSError:
+                self._json(503, {"error": "Conversation storage is unavailable."})
         elif path == "/api/conversation/export":
             try:
                 self._json(200, {"messages": load_conversation_history()})
@@ -668,6 +859,294 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"items": [], "warning": str(error)[:200]})
             except OSError:
                 self._json(200, {"items": [], "warning": "Memory is unavailable."})
+        elif path == "/api/repos":
+            from core.repo_intel import list_connected_repos
+            try:
+                self._json(200, {"repos": list_connected_repos()})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Repository state is unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/repos/status":
+            from core.repo_intel import index_status, get_repo
+            repo = parse_qs(urlsplit(self.path).query).get("repo", [""])[0]
+            if not repo:
+                self._json(400, {"error": "repo query parameter (owner/repo) is required."})
+                return
+            owner, _, name = repo.partition("/")
+            if not owner or not name:
+                self._json(400, {"error": "repo must be owner/name."})
+                return
+            try:
+                self._json(200, {"status": index_status(repo),
+                                 "repo": get_repo(owner, name)})
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:200]})
+            except OSError as error:
+                self._json(503, {"error": "Repository status unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/repos/search":
+            from core.repo_intel import search_all_repositories
+            query = parse_qs(urlsplit(self.path).query).get("query", [""])[0]
+            if not query:
+                self._json(400, {"error": "query parameter is required."})
+                return
+            try:
+                self._json(200, {"results": search_all_repositories(query)})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": "Repository search unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/repos/summary":
+            from core.repo_intel import build_summary
+            repo = parse_qs(urlsplit(self.path).query).get("repo", [""])[0]
+            if not repo:
+                self._json(400, {"error": "repo query parameter (owner/repo) is required."})
+                return
+            try:
+                summary = build_summary(repo)
+                if summary is None:
+                    self._json(404, {"error": "Repository not indexed yet."})
+                    return
+                self._json(200, summary)
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:200]})
+            except OSError as error:
+                self._json(503, {"error": "Repository summary unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/repos/architecture":
+            from core.repo_intel import architecture_map
+            repo = parse_qs(urlsplit(self.path).query).get("repo", [""])[0]
+            if not repo:
+                self._json(400, {"error": "repo query parameter (owner/repo) is required."})
+                return
+            try:
+                amap = architecture_map(repo)
+                if amap is None:
+                    self._json(404, {"error": "Repository not indexed yet."})
+                    return
+                self._json(200, amap)
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:200]})
+            except OSError as error:
+                self._json(503, {"error": "Architecture map unavailable.",
+                                 "detail": str(error)[:200]})
+        elif path == "/api/agents":
+            # Read-only roster: definitions, not running processes.
+            from automation.workforce.registry import AgentRegistry, RegistryError
+            try:
+                registry = AgentRegistry.load()
+            except (RegistryError, OSError):
+                self._json(503, {"agents": [], "error": "Agent registry is unavailable."})
+                return
+            self._json(200, {"agents": [spec.to_dict() for spec in registry]})
+        elif path == "/api/agents/overview":
+            # Honest depth beyond roster: permissions from the canonical
+            # definition + real progress signals from workers/tasks/jobs/
+            # proposals and any recorded workforce runs. No simulated state.
+            from automation.workforce.registry import AgentRegistry, RegistryError
+            try:
+                registry = AgentRegistry.load()
+            except (RegistryError, OSError):
+                self._json(503, {"error": "Agent registry is unavailable."})
+                return
+            try:
+                workers = dev.list_workers()
+            except (OSError, ValueError):
+                workers = {}
+            try:
+                tasks = dev.list_tasks()
+            except (OSError, ValueError):
+                tasks = []
+            try:
+                jobs = dev.list_jobs()
+            except (OSError, ValueError):
+                jobs = {}
+            try:
+                proposals = review_proposals()
+            except (OSError, ValueError):
+                proposals = []
+
+            worker_list = (list(workers.values()) if isinstance(workers, dict)
+                           else list(workers))
+            job_list = (list(jobs.values()) if isinstance(jobs, dict)
+                        else list(jobs))
+            task_list = list(tasks) if isinstance(tasks, list) else []
+            proposal_list = list(proposals) if isinstance(proposals, list) else []
+
+            def _status_of(item):
+                if isinstance(item, dict):
+                    return str(item.get("status") or item.get("decision") or "unknown")
+                return "unknown"
+
+            task_counts = {}
+            for item in task_list:
+                status = _status_of(item)
+                task_counts[status] = task_counts.get(status, 0) + 1
+            job_counts = {}
+            for item in job_list:
+                status = _status_of(item)
+                job_counts[status] = job_counts.get(status, 0) + 1
+            proposal_counts = {}
+            for item in proposal_list:
+                status = _status_of(item)
+                proposal_counts[status] = proposal_counts.get(status, 0) + 1
+
+            runs = []
+            # Per-agent step stats from real workforce run records (no simulation).
+            agent_run_stats = {}
+            for run_file in _recent_run_files(20):
+                run_summary, results = _load_workforce_run(run_file)
+                if run_summary is None:
+                    continue
+                runs.append(run_summary)
+                for step_id, record in results.items():
+                    if not isinstance(record, dict):
+                        continue
+                    agent_id = record.get("agent")
+                    if not isinstance(agent_id, str) or not agent_id:
+                        continue
+                    st = str(record.get("status") or "unknown")
+                    bucket = agent_run_stats.setdefault(agent_id.lower(), {
+                        "assigned_steps": 0, "ok": 0, "failed": 0, "skipped": 0,
+                        "other": 0, "last_status": None, "last_run_id": None,
+                        "last_step": None, "recent_runs": [],
+                    })
+                    bucket["assigned_steps"] += 1
+                    if st == "ok":
+                        bucket["ok"] += 1
+                    elif st in {"failed", "error"}:
+                        bucket["failed"] += 1
+                    elif st == "skipped":
+                        bucket["skipped"] += 1
+                    else:
+                        bucket["other"] += 1
+                    bucket["last_status"] = st
+                    bucket["last_run_id"] = run_summary["id"]
+                    bucket["last_step"] = step_id
+                    recent = bucket["recent_runs"]
+                    if not any(r.get("run_id") == run_summary["id"] for r in recent):
+                        recent.append({
+                            "run_id": run_summary["id"],
+                            "title": run_summary["title"],
+                            "run_status": run_summary["status"],
+                            "step": step_id,
+                            "step_status": st,
+                        })
+                        del recent[3:]
+
+            worker_names = {
+                str(w.get("name") or w.get("id") or "").lower()
+                for w in worker_list if isinstance(w, dict)
+            }
+            agents = []
+            for spec in registry:
+                row = spec.to_dict()
+                sid = spec.id.lower()
+                # Real signals only: a worker record whose name/id matches the
+                # agent id is considered active for that agent; run step records
+                # carry the selected agent id.
+                active_workers = [
+                    w for w in worker_list if isinstance(w, dict)
+                    and str(w.get("name") or w.get("id") or "").lower() == sid
+                ]
+                run_stats = agent_run_stats.get(sid, {
+                    "assigned_steps": 0, "ok": 0, "failed": 0, "skipped": 0,
+                    "other": 0, "last_status": None, "last_run_id": None,
+                    "last_step": None, "recent_runs": [],
+                })
+                row["permissions"] = {
+                    "tools": list(spec.tools),
+                    "context_scope": list(spec.context_scope),
+                    "required_providers": list(spec.required_providers),
+                    "harnesses": list(spec.harnesses),
+                }
+                row["progress"] = {
+                    "active_workers": len(active_workers),
+                    "worker_statuses": [_status_of(w) for w in active_workers],
+                    "run_steps": run_stats,
+                    "note": "No simulated progress. Counts come from real worker records and workforce run files.",
+                }
+                agents.append(row)
+
+            self._json(200, {
+                "agents": agents,
+                "summary": {
+                    "workers": {"total": len(worker_list)},
+                    "tasks": {"total": len(task_list), "by_status": task_counts},
+                    "jobs": {"total": len(job_list), "by_status": job_counts},
+                    "proposals": {"total": len(proposal_list), "by_decision": proposal_counts},
+                    "runs": {"total": len(runs)},
+                },
+                "runs": runs,
+            })
+        elif path == "/api/agents/runs":
+            items = []
+            for run_file in _recent_run_files(50):
+                summary, _results = _load_workforce_run(run_file)
+                if summary is not None:
+                    items.append(summary)
+            self._json(200, {"runs": items})
+        elif path == "/api/agents/run":
+            run_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}", run_id):
+                self._json(400, {"error": "A valid run id is required."})
+                return
+            run_file = _workforce_runs_dir() / f"{run_id}.json"
+            try:
+                if not run_file.is_file() or run_file.stat().st_size > _WORKFORCE_RUN_MAX_BYTES:
+                    self._json(404, {"error": "Run not found."})
+                    return
+                data = json.loads(run_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError, json.JSONDecodeError):
+                self._json(404, {"error": "Run not found."})
+                return
+            if not isinstance(data, dict):
+                self._json(404, {"error": "Run not found."})
+                return
+            results = data.get("results") if isinstance(data.get("results"), dict) else {}
+            legacy = data.get("steps") if isinstance(data.get("steps"), list) else []
+            # Bounded, read-only summary (no raw secrets expected, but keep small).
+            steps = []
+            for step_id, record in results.items():
+                if not isinstance(record, dict):
+                    continue
+                steps.append({
+                    "id": step_id,
+                    "agent": record.get("agent"),
+                    "status": record.get("status"),
+                    "duration_ms": record.get("duration_ms"),
+                    "reason": record.get("reason"),
+                    "attempts": len(record.get("attempts") or []) if isinstance(record.get("attempts"), list) else 0,
+                    "output_preview": str(record.get("output") or "")[:500],
+                })
+            if not steps:
+                for index, record in enumerate(legacy):
+                    if not isinstance(record, dict):
+                        continue
+                    steps.append({
+                        "id": str(record.get("id") or record.get("step") or index),
+                        "agent": record.get("agent"),
+                        "status": record.get("status"),
+                        "duration_ms": record.get("duration_ms"),
+                        "reason": record.get("reason"),
+                        "attempts": 0,
+                        "output_preview": str(record.get("output") or "")[:500],
+                    })
+            statuses = [str(step.get("status") or "") for step in steps]
+            self._json(200, {
+                "run": {
+                    "id": data.get("run_id") or data.get("id") or run_id,
+                    "title": data.get("title"),
+                    "status": data.get("status"),
+                    "created_at": data.get("created_at"),
+                    "updated_at": data.get("updated_at"),
+                    "resumed": data.get("resumed", []),
+                    "steps_total": len(steps),
+                    "steps_done": sum(1 for s in statuses if s in _RUN_DONE_STATES),
+                    "steps_failed": sum(1 for s in statuses if s in _RUN_FAILED_STATES),
+                    "steps_active": sum(1 for s in statuses if s in _RUN_ACTIVE_STATES),
+                    "steps": steps,
+                }
+            })
         elif path == "/api/workers":
             self._collection("workers", dev.list_workers, {})
         elif path == "/api/tasks":
@@ -688,6 +1167,38 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(error)[:300]})
             except OSError:
                 self._json(404, {"error": "Proposal not available."})
+        elif path == "/api/mcp/status":
+            try:
+                self._json(200, _mcp_hub().status())
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": str(error)[:300]})
+        elif path == "/api/mcp/tools":
+            query = parse_qs(urlsplit(self.path).query).get("q", [""])[0][:200]
+            try:
+                self._json(200, {"tools": _mcp_hub().tools(query)})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": str(error)[:300]})
+        elif path == "/api/mcp/history":
+            raw = parse_qs(urlsplit(self.path).query).get("limit", ["20"])[0]
+            limit = max(1, min(int(raw), 100)) if raw.isdigit() else 20
+            try:
+                self._json(200, {"history": _mcp_hub().history(limit)})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": str(error)[:300]})
+        elif path == "/api/mcp/task":
+            task_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            if not _valid_task_id(task_id):
+                self._json(400, {"error": "a valid task id is required"})
+            else:
+                try:
+                    self._json(200, _mcp_hub().task(task_id))
+                except KeyError:
+                    self._json(404, {"error": "task not found"})
+        elif path == "/api/mcp/approvals":
+            try:
+                self._json(200, {"pending": _mcp_hub().pending_approvals()})
+            except (OSError, ValueError) as error:
+                self._json(503, {"error": str(error)[:300]})
         else:
             self._json(404, {"error": "not found"})
 
@@ -933,12 +1444,20 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/payments/retry":
-            from payments.gateway import PaymentError, create_checkout
+            from payments.gateway import PaymentError, create_checkout, payment_config
             from payments.orders import create_order_record, get_order
             order_id = payload.get("order_id")
             order = get_order(order_id) if isinstance(order_id, str) else None
             if order is None:
                 self._json(404, {"error": "unknown payment order"})
+                return
+            try:
+                active_provider = payment_config()["provider"]
+            except (PaymentError, ValueError):
+                self._json(503, {"error": "Payment configuration is unavailable."})
+                return
+            if active_provider != "razorpay" or order.get("provider") != "razorpay":
+                self._json(400, {"error": "Retry is only available for Razorpay orders."})
                 return
             if order["status"] not in {"failed", "cancelled", "expired"}:
                 self._json(400, {"error": "Only failed or cancelled orders can be retried."})
@@ -971,24 +1490,149 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"reply": "Please type a message."})
                 return
             message = message.strip()[:MAX_BODY]
-            try:
-                reply = chat(message)
-            except Exception as error:
-                reply = f"ASH could not complete that request: {type(error).__name__}"
+            from core.conversation_store import conversation_lock, sync_active
+            # One shared lock for the whole turn: a conversation switch cannot
+            # interleave with the assistant reading and rewriting chat.json.
+            with conversation_lock():
+                # Recover an interrupted conversation switch before the turn
+                # reads chat.json, so a crashed switch cannot misattribute it.
+                try:
+                    sync_active()
+                except (OSError, ValueError, KeyError):
+                    pass
+                try:
+                    reply = chat(message)
+                except Exception as error:
+                    reply = f"ASH could not complete that request: {type(error).__name__}"
+                try:
+                    sync_active()
+                except (OSError, ValueError, KeyError):
+                    pass
             self._json(200, {"reply": reply})
+            return
+
+        if path == "/api/chat/stream":
+            message = payload.get("message")
+            if not isinstance(message, str) or not message.strip():
+                self._json(400, {"reply": "Please type a message."})
+                return
+            message = message.strip()[:MAX_BODY]
+            input_mode = "voice" if payload.get("input_mode") == "voice" else "text"
+            from core.conversation_store import conversation_lock, sync_active
+            cancel_event = threading.Event()
+            # One shared lock for the whole turn, exactly as /api/chat: a
+            # conversation switch cannot interleave with the stream.
+            with conversation_lock():
+                try:
+                    sync_active()
+                except (OSError, ValueError, KeyError):
+                    pass
+                self._send_sse_headers()
+                parts = []
+                try:
+                    stream = chat_stream(
+                        message, input_mode, cancel_event=cancel_event)
+                    for delta in stream:
+                        if not isinstance(delta, str) or not delta:
+                            continue
+                        parts.append(delta)
+                        if not self._write_sse("delta", {"text": delta}):
+                            cancel_event.set()
+                            # Drain so assistant.chat_stream can persist the
+                            # partial and close its turn; it will raise
+                            # StreamInterrupted after saving (handled below).
+                            try:
+                                for _ in stream:
+                                    pass
+                            except Exception:
+                                pass
+                            break
+                    else:
+                        provider = LAST_CONTEXT.get("provider")
+                        self._write_sse("done", {
+                            "reply": "".join(parts),
+                            "provider": provider if isinstance(provider, str) else None,
+                        })
+                except Exception as error:  # noqa: BLE001 - sanitized below
+                    if StreamInterrupted is not None and isinstance(
+                            error, StreamInterrupted):
+                        partial = error.partial if isinstance(
+                            error.partial, str) else "".join(parts)
+                        # Sanitized like /api/chat: type name only, never the
+                        # upstream provider's raw error text.
+                        cause = error.error
+                        self._write_sse("error", {
+                            "error": "ASH could not complete that request: "
+                                     f"{type(cause).__name__ if cause is not None else 'StreamInterrupted'}",
+                            "partial": partial,
+                            "provider": error.provider
+                            if isinstance(error.provider, str) else None,
+                        })
+                    else:
+                        self._write_sse("error", {
+                            "error": "ASH could not complete that request: "
+                                     f"{type(error).__name__}",
+                            "partial": "".join(parts),
+                        })
+                try:
+                    sync_active()
+                except (OSError, ValueError, KeyError):
+                    pass
             return
 
         if path == "/api/conversation/clear":
             if payload.get("confirm") is not True:
                 self._json(400, {"error": "Explicit conversation deletion confirmation is required."})
                 return
+            from core.conversation_store import conversation_lock, sync_active
             try:
-                clear_conversation_history()
+                with conversation_lock():
+                    clear_conversation_history()
+                    sync_active(reset=True)
             except OSError:
                 self._json(503, {"error": "Conversation history could not be cleared."})
                 return
             self._audit("conversation.cleared")
             self._json(200, {"cleared": True})
+            return
+
+        if path.startswith("/api/conversations/"):
+            from core.conversation_store import (
+                delete_conversation,
+                new_conversation,
+                open_conversation,
+                rename_conversation,
+            )
+            action = path.rsplit("/", 1)[-1]
+            try:
+                if action == "new":
+                    result = new_conversation(payload.get("title"))
+                elif action == "open":
+                    result = open_conversation(payload.get("id"))
+                elif action == "delete":
+                    result = delete_conversation(
+                        payload.get("id"), confirm=payload.get("confirm") is True,
+                    )
+                elif action == "rename":
+                    result = rename_conversation(payload.get("id"), payload.get("title"))
+                else:
+                    self._json(404, {"error": "Unknown conversation action."})
+                    return
+            except KeyError:
+                self._json(404, {"error": "Unknown conversation."})
+                return
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:200]})
+                return
+            except OSError:
+                self._json(503, {"error": "Conversation storage is unavailable."})
+                return
+            from core.conversation_store import get_active_id
+            self._audit("conversation." + action)
+            self._json(200, {
+                "conversation": result,
+                "active": (result or {}).get("id") or get_active_id(),
+            })
             return
 
         if path == "/api/memory":
@@ -1054,6 +1698,244 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._audit("task.created")
             self._json(201, {"task": task})
+            return
+
+        if path == "/api/repos/connect":
+            from core.repo_intel import connect_repository
+            full_name = payload.get("full_name")
+            token = payload.get("token")
+            if not isinstance(full_name, str) or not full_name.strip():
+                self._json(400, {"error": "full_name (owner/repo) is required."})
+                return
+            if token is not None and not isinstance(token, str):
+                self._json(400, {"error": "token must be a string if provided."})
+                return
+            try:
+                entry = connect_repository(full_name.strip(), token=token or None)
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError as error:
+                self._json(503, {"error": "Repository connection unavailable.",
+                                 "detail": str(error)[:300]})
+                return
+            self._audit("repo.connect")
+            # Never echo the token back to the frontend.
+            safe = {k: v for k, v in entry.items() if k != "token"}
+            self._json(200, {"repo": safe})
+            return
+
+        if path == "/api/repos/disconnect":
+            from core.repo_intel import disconnect_repository
+            full_name = payload.get("full_name")
+            if not isinstance(full_name, str) or not full_name.strip():
+                self._json(400, {"error": "full_name (owner/repo) is required."})
+                return
+            try:
+                removed = disconnect_repository(full_name.strip())
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError as error:
+                self._json(503, {"error": "Repository disconnection unavailable.",
+                                 "detail": str(error)[:300]})
+                return
+            self._audit("repo.disconnect")
+            self._json(200, {"disconnected": bool(removed),
+                             "full_name": full_name.strip().lower()})
+            return
+
+        if path == "/api/repos/index":
+            from core.repo_intel import index_repository
+            full_name = payload.get("full_name")
+            branch = payload.get("branch")
+            force = bool(payload.get("force_full", False))
+            if not isinstance(full_name, str) or not full_name.strip():
+                self._json(400, {"error": "full_name (owner/repo) is required."})
+                return
+            try:
+                summary = index_repository(full_name.strip(), branch=branch,
+                                           force_full=force)
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError as error:
+                self._json(503, {"error": "Repository indexing unavailable.",
+                                 "detail": str(error)[:300]})
+                return
+            self._audit("repo.index")
+            self._json(200, summary)
+            return
+
+        if path == "/api/repos/refresh":
+            from core.repo_intel import refresh_repo_status
+            full_name = payload.get("full_name")
+            if not isinstance(full_name, str) or not full_name.strip():
+                self._json(400, {"error": "full_name (owner/repo) is required."})
+                return
+            try:
+                entry = refresh_repo_status(full_name.strip())
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            except OSError as error:
+                self._json(503, {"error": "Repository refresh unavailable.",
+                                 "detail": str(error)[:300]})
+                return
+            self._audit("repo.refresh")
+            safe = {k: v for k, v in entry.items() if k != "token"}
+            self._json(200, {"repo": safe})
+            return
+
+        if path == "/api/token-optimizer/chat":
+            from core.token_optimizer import DEFAULT_CACHE, OptimizedRouter
+            router = OptimizedRouter()
+            messages = payload.get("messages")
+            task_type = payload.get("task_type", "chat")
+            preferred_provider = payload.get("preferred_provider")
+            require_local = bool(payload.get("require_local", False))
+            model = payload.get("model")
+            temperature = payload.get("temperature", 0.7)
+            max_tokens = payload.get("max_tokens", 1024)
+            system_prompt = payload.get("system_prompt", "")
+            question = payload.get("question", "")
+            if not isinstance(messages, list):
+                self._json(400, {"error": "messages (list) is required."})
+                return
+            try:
+                result = router.chat(
+                    messages, task_type=task_type,
+                    preferred_provider=preferred_provider,
+                    require_local=require_local, model=model,
+                    temperature=float(temperature),
+                    max_tokens=int(max_tokens),
+                    system_prompt=system_prompt, question=question,
+                    cache=DEFAULT_CACHE)
+            except (OSError, ValueError, TypeError) as error:
+                self._json(503, {"error": "Optimized chat unavailable.",
+                                 "detail": str(error)[:300]})
+                return
+            self._audit("token_optimizer.chat")
+            self._json(200, result.to_dict())
+            return
+
+        if path == "/api/token-optimizer/cache/clear":
+            from core.token_optimizer.cache import DEFAULT_CACHE
+            DEFAULT_CACHE.invalidate()
+            self._audit("token_optimizer.cache_clear")
+            self._json(200, {"cleared": True})
+            return
+
+        if path == "/api/token-optimizer/benchmark":
+            from core.token_optimizer import DEFAULT_BENCHMARK
+            name = payload.get("name")
+            tokens = payload.get("tokens")
+            requests = payload.get("requests")
+            cost = payload.get("cost_usd")
+            metadata = payload.get("metadata")
+            if not isinstance(name, str) or not name.strip():
+                self._json(400, {"error": "name is required."})
+                return
+            try:
+                run = DEFAULT_BENCHMARK.record(
+                    name.strip(), tokens=float(tokens or 0),
+                    requests=requests, cost_usd=cost, metadata=metadata)
+            except (TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)[:200]})
+                return
+            self._audit("token_optimizer.benchmark")
+            self._json(200, run)
+            return
+
+        if path == "/api/mcp/discover":
+            servers = payload.get("servers")
+            if servers is not None and (
+                not isinstance(servers, list) or len(servers) > 20
+                or not all(isinstance(name, str) and 0 < len(name) <= 64 for name in servers)
+            ):
+                self._json(400, {"error": "servers must be a list of server names"})
+                return
+            try:
+                self._json(200, _mcp_hub().refresh(servers))
+            except (OSError, ValueError, KeyError) as error:
+                self._json(503, {"error": str(error)[:300]})
+            return
+
+        if path == "/api/mcp/plan":
+            request = payload.get("request")
+            if not isinstance(request, str) or not 3 <= len(request.strip()) <= 2000:
+                self._json(400, {"error": "request must be 3-2000 characters"})
+                return
+            try:
+                self._json(200, _mcp_hub().plan(request))
+            except ValueError as error:
+                self._json(400, {"error": str(error)[:300]})
+            return
+
+        if path == "/api/mcp/run":
+            plan = payload.get("plan")
+            approvals = payload.get("approvals") or {}
+            if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list) \
+                    or len(plan["steps"]) > 50:
+                self._json(400, {"error": "a plan object with steps is required"})
+                return
+            if not _valid_approvals(approvals):
+                self._json(400, {"error": "approvals must map step keys to true/false"})
+                return
+            try:
+                self._audit("mcp.run")
+                self._json(202, _mcp_hub().start(plan, approvals))
+            except (ValueError, KeyError) as error:
+                self._json(400, {"error": str(error)[:300]})
+            return
+
+        if path == "/api/mcp/resume":
+            task_id = payload.get("task_id")
+            approvals = payload.get("approvals") or {}
+            if not _valid_task_id(task_id):
+                self._json(400, {"error": "a valid task id is required"})
+                return
+            if not _valid_approvals(approvals) or not approvals:
+                self._json(400, {"error": "approvals must map step keys to true/false"})
+                return
+            try:
+                self._audit("mcp.resume")
+                self._json(202, _mcp_hub().resume_async(task_id, approvals))
+            except KeyError:
+                self._json(404, {"error": "no paused task with that id"})
+            except RuntimeError as error:
+                self._json(409, {"error": str(error)[:200]})
+            return
+
+        if path == "/api/mcp/cancel":
+            task_id = payload.get("task_id")
+            if not _valid_task_id(task_id):
+                self._json(400, {"error": "a valid task id is required"})
+                return
+            try:
+                self._json(200, _mcp_hub().cancel(task_id))
+            except KeyError:
+                self._json(404, {"error": "task not found"})
+            return
+
+        if path == "/api/mcp/call":
+            server = payload.get("server")
+            tool = payload.get("tool")
+            arguments = payload.get("arguments") or {}
+            approvals = payload.get("approvals") or {}
+            if not isinstance(server, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", server) \
+                    or not isinstance(tool, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", tool):
+                self._json(400, {"error": "valid server and tool names are required"})
+                return
+            if not isinstance(arguments, dict) or not _valid_approvals(approvals):
+                self._json(400, {"error": "arguments must be an object and approvals true/false"})
+                return
+            try:
+                outcome = _mcp_hub().call_tool(server, tool, arguments, approvals)
+            except (OSError, ValueError, KeyError) as error:
+                self._json(400, {"error": str(error)[:300]})
+                return
+            self._json(200 if outcome["state"] != "waiting_approval" else 202, outcome)
             return
 
         self._json(404, {"error": "not found"})

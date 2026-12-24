@@ -1,0 +1,19 @@
+== collaboration package ==
+total 59
+drwx------.  2 u0_a473 u0_a473  3488 Dec 25 02:20 .
+drwx------. 30 u0_a473 u0_a473  3488 Dec 25 02:21 ..
+-rw-------.  1 u0_a473 u0_a473   691 Dec 25 02:17 __init__.py
+-rw-------.  1 u0_a473 u0_a473 14014 Dec 25 02:18 protocol.py
+-rw-------.  1 u0_a473 u0_a473  8668 Dec 25 02:20 registry.py
+-rw-------.  1 u0_a473 u0_a473 18426 Dec 25 02:20 store.py
+== collaboration db ==
+ls: cannot access 'memory/collaboration.db': No such file or directory
+== api/collaboration in source ==
+== bridge-named source files ==
+./docs/AI_COLLABORATION_ARCHITECTURE.md
+./docs/AI_COLLABORATION_IMPLEMENTATION_LOG.md
+./docs/AI_COLLABORATION_SECURITY.md
+== architecture doc status ==
+?? docs/AI_COLLABORATION_ARCHITECTURE.md
+== architecture doc sha256 ==
+58a994149c241ed7486788c50b158546d39e504637e6171d72d0408e734c4b10  docs/AI_COLLABORATION_ARCHITECTURE.md

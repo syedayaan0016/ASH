@@ -1,0 +1,104 @@
+ M .dockerignore
+ M .github/workflows/test.yml
+ M .gitignore
+ M CHANGELOG.md
+ M Dockerfile
+ M README.md
+ M android/app/src/main/AndroidManifest.xml
+ M ash.py
+ M ash_ui/daemon.py
+ M ash_ui/server.py
+ M core/assistant.py
+ M dev.py
+ M docs/API.md
+ M docs/ARCHITECTURE.md
+ M docs/DESIGN.md
+ M docs/agent-state.md
+ M frontend/css/components.css
+ M frontend/css/responsive.css
+ M frontend/index.html
+ M frontend/js/api.js
+ M frontend/js/app.js
+ M frontend/js/chat.js
+ M owner_portal/server.py
+ M payments/gateway.py
+ M payments/razorpay.py
+ M payments/webhook_server.py
+ M providers/llm.py
+ M providers/registry.py
+ M pyproject.toml
+ M scripts/launch_check.sh
+ M tests/test_ash_cli.py
+ M tests/test_ash_ui.py
+ M tests/test_hybrid_providers.py
+ M tests/test_hybrid_router.py
+ M tests/test_live_provider_contract.py
+ M tests/test_owner_portal.py
+ M tests/test_payments.py
+ M tests/test_providers.py
+ M tests/test_razorpay.py
+?? AI_COLLABORATION_BRIDGE_AUDIT_PACKAGE/
+?? adapters/
+?? config/
+?? core/context_engine/
+?? core/conversation_store.py
+?? core/design_intel/
+?? core/repo_intel/
+?? core/state_lock.py
+?? core/token_optimizer/
+?? docs/AI_COLLABORATION_ARCHITECTURE.md
+?? docs/AI_COLLABORATION_IMPLEMENTATION_LOG.md
+?? docs/AI_INFRASTRUCTURE_AUDIT.md
+?? docs/DESIGN_INTELLIGENCE.md
+?? docs/ENGINEERING_VERIFICATION_LOG.md
+?? docs/EXTERNAL_MCP_RESEARCH.md
+?? docs/FREE_AI_ECOSYSTEM.md
+?? docs/FREE_INFRASTRUCTURE_INVENTORY.md
+?? docs/LAUNCH_READINESS.md
+?? docs/MASTER_EXECUTION_PLAN.md
+?? docs/MCP_CAPABILITY_MATRIX.md
+?? docs/MCP_DEMO.md
+?? docs/MCP_INSTALLATION.md
+?? docs/MCP_INTEGRATION.md
+?? docs/RELEASE_CLOSURE_1.0.1.md
+?? docs/SAGE_AUDIT_PACKAGE.md
+?? docs/SAGE_RELEASE_INVENTORY.md
+?? docs/SAGE_REVIEW_CHECKLIST.md
+?? docs/SAGE_VERIFICATION_RUFF_LINT.md
+?? docs/SECURITY_HARDENING.md
+?? docs/STREAMING_DESIGN.md
+?? docs/TOKEN_EFFICIENCY_REPORT.md
+?? docs/UI_UX_AUDIT.md
+?? docs/WORKSTREAM_BOUNDARY_AUDIT_2026-12-25.md
+?? docs/WORKSTREAM_SPLIT_MANIFEST_2026-12-22.md
+?? docs/WS_A_WS_B_READINESS_2026-12-23.md
+?? docs/WS_D_READINESS_2026-12-23.md
+?? docs/WS_E_READINESS_2026-12-23.md
+?? docs/engineering/
+?? mcp_hub/
+?? providers/routing.py
+?? scripts/regression_baseline.json
+?? scripts/regression_check.sh
+?? shared/
+?? tests/agent_compatibility/
+?? tests/mock_stdio_mcp.py
+?? tests/support_mcp.py
+?? tests/test_ash_adapter.py
+?? tests/test_chat_stream_server.py
+?? tests/test_chat_ux.py
+?? tests/test_context_engine.py
+?? tests/test_conversation_store.py
+?? tests/test_design_intel.py
+?? tests/test_github_mcp_config.py
+?? tests/test_mcp_catalog.py
+?? tests/test_mcp_hub.py
+?? tests/test_mcp_orchestrator.py
+?? tests/test_mcp_ui.py
+?? tests/test_provider_streaming.py
+?? tests/test_repo_intel.py
+?? tests/test_repo_intel_server.py
+?? tests/test_route_decision.py
+?? tests/test_streaming_assistant.py
+?? tests/test_streaming_frontend.py
+?? tests/test_streaming_router.py
+?? tests/test_token_optimizer.py

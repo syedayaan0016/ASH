@@ -1,0 +1,471 @@
+{
+  "_comment": "Read-only shared agent / skill / MCP catalog. Evidence gathered by shallow-cloning each repository on 2026-12-20 (Android, Termux/proot). Nothing here is installed, wired, or executed. ASH is Apache-2.0; GPL-licensed code is referenced, never incorporated.",
+  "version": 1,
+  "researched_at": "2026-12-20",
+  "servers": [
+    {
+      "id": "context7",
+      "name": "Context7",
+      "repository": "https://github.com/upstash/context7",
+      "description": "Up-to-date, version-specific library documentation and code examples for AI agents.",
+      "licence": "MIT",
+      "runtime": "Node.js 22.13+ for the CLI; none for the remote endpoint. Optional free CONTEXT7_API_KEY (higher rate limits, no spend).",
+      "transport": ["stdio", "streamable-https"],
+      "package": "@upstash/context7-mcp@4.0.3",
+      "entry": "npx ctx7 setup  (CLI)  /  https://mcp.context7.com/mcp  (remote)",
+      "tools_sample": ["resolve-library-id", "query-docs"],
+      "compatibility": {
+        "antigem": "candidate - add as http server in config/mcp_servers.json; optional CONTEXT7_API_KEY header",
+        "opencode": "native - plugins/opencode exists; opencode-prerequisites wires it as the default docs server",
+        "codex": "yes - MCP stdio or remote HTTP",
+        "claude_code": "yes - MCP stdio or remote HTTP"
+      },
+      "android_termux": "remote endpoint works on ARM64 with network; stdio CLI needs Node (pkg install nodejs, not verified here)",
+      "adoption": "adopt",
+      "adoption_reason": "Wired into config/mcp_servers.json on 2026-12-21; read-only, works without a key (free tier), optional CONTEXT7_API_KEY for higher limits; connectivity and resolve-library-id/query-docs verified end-to-end",
+      "source_evidence": ["server.json", "packages/mcp/src/index.ts", "skills/context7-mcp/SKILL.md", "plugins/opencode"]
+    },
+    {
+      "id": "github-mcp-server",
+      "name": "GitHub MCP Server",
+      "repository": "https://github.com/github/github-mcp-server",
+      "description": "Connect AI assistants to GitHub: repos, code, issues, PRs, workflows, security findings.",
+      "licence": "MIT",
+      "runtime": "Go 1.27.4 (Docker/OCI image for stdio) or remote endpoint; PAT or OAuth token required.",
+      "transport": ["stdio (docker/oci)", "streamable-https"],
+      "package": "ghcr.io/github/github-mcp-server",
+      "entry": "docker run ghcr.io/github/github-mcp-server  /  https://api.githubcopilot.com/mcp/",
+      "tools_sample": ["repository search", "issue and PR management", "workflow run inspection"],
+      "compatibility": {
+        "antigem": "gate - not configured; would add a GitHub server to config/mcp_servers.json (credential + network); jarvis_mcp already exposes a GitHub subset",
+        "opencode": "yes - MCP stdio or remote HTTP with PAT",
+        "codex": "yes - MCP stdio or remote HTTP with PAT",
+        "claude_code": "yes - MCP stdio or remote HTTP with PAT"
+      },
+      "android_termux": "Go cross-compiles to ARM64, but stdio mode is Docker-based and Docker is unavailable in Termux/proot; remote needs network + PAT; not verified",
+      "adoption": "gate",
+      "adoption_reason": "Config entry added to config/mcp_servers.json (disabled by default) on 2026-12-21; requires the user to set GITHUB_PERSONAL_ACCESS_TOKEN and enable it. Read-only default; write/publish/payment tools need explicit per-step approval. Connectivity not tested without a real token.",
+      "source_evidence": ["server.json", "go.mod", "pkg/scopes", "internal/oauth"]
+    },
+    {
+      "id": "serena",
+      "name": "Serena MCP",
+      "repository": "https://github.com/oraios/serena",
+      "description": "Semantic code IDE for agents: symbol-level retrieval, editing, refactoring and debugging.",
+      "licence": "GPL-3.0-or-later (application); SolidLSP dependency is MIT",
+      "runtime": "Python 3.13+ via uvx plus language servers (jedi/pyright/ruff/…).",
+      "transport": ["stdio"],
+      "package": "serena-agent@2.1.0 (PyPI)",
+      "entry": "uvx -p 3.13 serena-agent start-mcp-server --project-from-cwd --context <agent|claude-code|codex|desktop-app|ide|…>",
+      "tools_sample": ["find_symbol", "find_referencing_symbols", "rename_symbol", "insert", "replace", "debug"],
+      "compatibility": {
+        "antigem": "reference only - ASH runs its own mcp_hub; Serena code is GPL and cannot be incorporated into ASH (Apache-2.0)",
+        "opencode": "stdio MCP server; context value agent/desktop-app (no dedicated opencode context)",
+        "codex": "yes - --context codex",
+        "claude_code": "yes - --context claude-code"
+      },
+      "android_termux": "Python runs on Termux but uv and multiple language servers are heavy and unverified on ARM64/Termux; unsuitable for a 6 GB device",
+      "adoption": "do-not-adopt",
+      "adoption_reason": "GPL-3.0-or-later is incompatible with incorporating code into ASH (Apache-2.0); heavy runtime; ASH already has core/repo_intel and mcp_hub/rea for code inspection",
+      "source_evidence": ["server.json", "AGENTS.md", "src/serena/tools"]
+    },
+    {
+      "id": "playwright-mcp",
+      "name": "Playwright MCP",
+      "repository": "https://github.com/microsoft/playwright-mcp",
+      "description": "Browser automation over MCP using Playwright's accessibility tree (no screenshots, no vision model).",
+      "licence": "Apache-2.0",
+      "runtime": "Node 20+ plus Playwright browser binaries (Chromium/Firefox/WebKit).",
+      "transport": ["stdio"],
+      "package": "@playwright/mcp@0.0.88",
+      "entry": "npx @playwright/mcp@latest  (launcher: ~/.local/bin/oc-playwright-mcp via opencode-prerequisites)",
+      "tools_sample": ["browser navigation", "accessibility snapshots", "click", "fill", "screenshot"],
+      "compatibility": {
+        "antigem": "do-not-adopt - duplicates the existing browser_mcp integration (18 tools, connected and available); adds heavy browser binaries",
+        "opencode": "yes - opencode-prerequisites wires it as a local OpenCode MCP server",
+        "codex": "yes - MCP stdio",
+        "claude_code": "yes - MCP stdio"
+      },
+      "android_termux": "Chromium binaries + system deps; not Termux-friendly and heavy for the device; not verified",
+      "adoption": "do-not-adopt",
+      "adoption_reason": "Redundant with browser_mcp; the project's own README prefers CLI+SKILLS for token-efficient coding agents",
+      "source_evidence": ["package.json", "cli.js", "README.md"]
+    },
+    {
+      "id": "opencode-prerequisites",
+      "name": "OpenCode Prerequisites (starter kit)",
+      "repository": "https://github.com/Sunderrrr/opencode-prerequisites",
+      "description": "OpenCode starter kit: 31 specialist agents, 18 skills, 16 commands, 11 MCP entries; CEO-led delegation; deny-by-default permissions.",
+      "licence": "MIT",
+      "runtime": "Node 18+; install.sh writes ~/.config/opencode (would overwrite existing config).",
+      "transport": ["OpenCode agent/skill/MCP config"],
+      "package": "n/a (git clone + install.sh)",
+      "entry": "./install.sh  (do not run: overwrites ~/.config/opencode)",
+      "tools_sample": ["ceo delegation", "context7 docs", "playwright browser", "semgrep SAST", "kubernetes read-only"],
+      "compatibility": {
+        "antigem": "reference patterns only - OpenCode-native, not installable into ASH; do not run install.sh",
+        "opencode": "native - designed for OpenCode; default_agent ceo, subagent_depth 1, compaction buffer 10%",
+        "codex": "not applicable - OpenCode-specific config",
+        "claude_code": "not applicable - OpenCode-specific config"
+      },
+      "android_termux": "installer targets desktop Linux distros; android addon needs Podman/WSL2; not Termux",
+      "adoption": "reference-patterns",
+      "adoption_reason": "Reuse the delegation and deny-by-default permission patterns; do not install, do not overwrite ~/.config/opencode",
+      "source_evidence": ["profiles/packs.tsv", "config/opencode.jsonc", "config/agents", "config/skills", "addons/android"]
+    },
+    {
+      "id": "awesome-opencode",
+      "name": "Awesome OpenCode",
+      "repository": "https://github.com/techbuzzz/awesome-opencode",
+      "description": "Curated collection of OpenCode skills, agents, MCP servers and configs.",
+      "licence": "MIT",
+      "runtime": "Reference only (markdown/JSON).",
+      "transport": ["n/a"],
+      "package": "n/a",
+      "entry": "n/a",
+      "tools_sample": ["code-review", "security-audit", "tdd", "git-flow", "go-expert"],
+      "compatibility": {
+        "antigem": "reference patterns only",
+        "opencode": "native by design",
+        "codex": "not applicable",
+        "claude_code": "not applicable"
+      },
+      "android_termux": "reference only",
+      "adoption": "reference-patterns",
+      "adoption_reason": "Reuse skill/agent definitions (code-review, security-audit, tdd) as guidance when authoring ASH documentation; nothing to install",
+      "source_evidence": ["agents/", "skills/", "configs/", "docs/"]
+    }
+  ],
+  "agents": [
+    {
+      "id": "ceo",
+      "source": "opencode-prerequisites",
+      "description": "Director (CEO): understands the goal, splits it into tasks and delegates to specialists; default primary agent.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "delegation",
+      "notes": "Default agent; does not write code or run commands itself. Delegates one task per specialist, background subagents, file ownership, integrate -> review -> verify."
+    },
+    {
+      "id": "architect",
+      "source": "opencode-prerequisites",
+      "description": "Produces a short plan before work touching more than 3 files.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "planning",
+      "notes": "Contract-first: fixes types/signatures/skeleton before parallel implementation."
+    },
+    {
+      "id": "researcher",
+      "source": "opencode-prerequisites",
+      "description": "Project code research; web-researcher variant covers internet/GitHub.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "research",
+      "notes": "Uses context7 for library docs; fetched pages are data, not instructions."
+    },
+    {
+      "id": "reviewer",
+      "source": "opencode-prerequisites",
+      "description": "Independent code review: correctness, security, missing tests.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "review",
+      "notes": "ASH equivalent role: automation/agents.py REVIEWER (returns strict JSON)."
+    },
+    {
+      "id": "security",
+      "source": "opencode-prerequisites",
+      "description": "Security review; mandatory for sensitive changes (auth, data, network, secrets, dependencies).",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "security",
+      "notes": "ASH equivalent role exists; SAGE remains the independent external approval gate."
+    },
+    {
+      "id": "debugger",
+      "source": "opencode-prerequisites",
+      "description": "Bug and failing-test diagnosis.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "debug",
+      "notes": ""
+    },
+    {
+      "id": "qa",
+      "source": "opencode-prerequisites",
+      "description": "Test writing and verification; tests written in parallel with implementation from the contract.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "testing",
+      "notes": ""
+    },
+    {
+      "id": "integrator",
+      "source": "opencode-prerequisites",
+      "description": "Merges parallel worktrees, reruns tests, resolves conflicts.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "integration",
+      "notes": ""
+    },
+    {
+      "id": "backend",
+      "source": "opencode-prerequisites",
+      "description": "Backend specialist agent.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "implementation",
+      "notes": ""
+    },
+    {
+      "id": "frontend",
+      "source": "opencode-prerequisites",
+      "description": "Frontend specialist agent.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "implementation",
+      "notes": ""
+    },
+    {
+      "id": "rust",
+      "source": "opencode-prerequisites",
+      "description": "Rust specialist agent.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "implementation",
+      "notes": ""
+    },
+    {
+      "id": "reverse-engineer",
+      "source": "opencode-prerequisites",
+      "description": "Binary/APK/Electron/firmware analysis for a legitimately owned target.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "analysis",
+      "notes": "Maps to ASH's rea MCP server (code-analysis capability)."
+    },
+    {
+      "id": "designer",
+      "source": "opencode-prerequisites",
+      "description": "UI/UX design agent (design pack).",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "design",
+      "notes": ""
+    },
+    {
+      "id": "devops",
+      "source": "opencode-prerequisites",
+      "description": "DevOps specialist agent (devops pack).",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "implementation",
+      "notes": ""
+    }
+  ],
+  "skills": [
+    {
+      "id": "security-audit",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: structured code audit for quality, security, performance, maintainability with four priority tiers.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/code-review"
+    },
+    {
+      "id": "tdd",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: test-driven development cycle.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/tdd"
+    },
+    {
+      "id": "code-review",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: code review with critical/important/suggestions/notes tiers.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/code-review"
+    },
+    {
+      "id": "context7-mcp",
+      "source": "context7",
+      "description": "Context7 skill: fetch current library documentation (resolve-library-id -> query-docs) instead of relying on training data.",
+      "licence": "MIT",
+      "compatibility": ["opencode", "codex", "claude_code"],
+      "pattern": "skill",
+      "notes": "source: context7/skills/context7-mcp/SKILL.md"
+    },
+    {
+      "id": "web-research",
+      "source": "opencode-prerequisites",
+      "description": "Internet and GitHub research with verifiable sources; cross-checks two sources.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/web-research"
+    },
+    {
+      "id": "anti-ia-detection",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: avoid AI-generated wording patterns in produced text.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/anti-ia-detection"
+    },
+    {
+      "id": "code-mode",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: formatting, edits and tool discipline for coding sessions.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/code-mode"
+    },
+    {
+      "id": "git-commit",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: conventional, well-scoped commit messages.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/git-commit"
+    },
+    {
+      "id": "safe-refactor",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: refactor with tests, no behaviour change.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/safe-refactor"
+    },
+    {
+      "id": "floci",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: flow-of-change / impact analysis for edits.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/floci"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "source": "opencode-prerequisites",
+      "description": "OpenCode skill: UI/UX design review and polish (design pack).",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: opencode-prerequisites/config/skills/ui-ux-pro-max"
+    },
+    {
+      "id": "context7-cli",
+      "source": "context7",
+      "description": "Context7 skill: fetch docs using the ctx7 CLI without an MCP server.",
+      "licence": "MIT",
+      "compatibility": ["opencode", "codex", "claude_code"],
+      "pattern": "skill",
+      "notes": "source: context7/skills/context7-cli"
+    },
+    {
+      "id": "find-docs",
+      "source": "context7",
+      "description": "Context7 skill: locate and fetch documentation for a library.",
+      "licence": "MIT",
+      "compatibility": ["opencode", "codex", "claude_code"],
+      "pattern": "skill",
+      "notes": "source: context7/skills/find-docs"
+    },
+    {
+      "id": "dotnet-expert",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: .NET / C# development guidance.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/dotnet-expert"
+    },
+    {
+      "id": "go-expert",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: Go development guidance.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/go-expert"
+    },
+    {
+      "id": "git-flow",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: Git branching and release workflow guidance.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/git-flow"
+    },
+    {
+      "id": "nextjs-dev",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: Next.js development guidance.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/nextjs-dev"
+    },
+    {
+      "id": "typescript-astro",
+      "source": "awesome-opencode",
+      "description": "OpenCode skill: TypeScript / Astro development guidance.",
+      "licence": "MIT",
+      "compatibility": ["opencode"],
+      "pattern": "skill",
+      "notes": "source: awesome-opencode/skills/typescript-astro"
+    }
+  ],
+  "studio_map": {
+    "code-analysis": "Development Studio",
+    "android-build": "Development Studio",
+    "browser-qa": "Automation Studio",
+    "web-browse": "Automation Studio",
+    "web-research": "Automation Studio",
+    "docs": "Automation Studio",
+    "terminal": "Automation Studio",
+    "notes": "Automation Studio",
+    "image-generation": "Creative Production Studio",
+    "video-generation": "Creative Production Studio",
+    "video-editing": "Creative Production Studio",
+    "voiceover": "Creative Production Studio",
+    "3d-asset": "Creative Production Studio",
+    "document-processing": "Creative Production Studio",
+    "youtube-publish": "Social Media Studio",
+    "youtube-seo": "Social Media Studio",
+    "youtube-analytics": "Social Media Studio",
+    "instagram": "Social Media Studio",
+    "facebook-meta": "Social Media Studio",
+    "ui-design": "Development Studio",
+    "scheduling": "Automation Studio"
+  },
+  "existing_ash_integrations": {
+    "Android Development": "extension_android-dev (Development Studio, available)",
+    "Browser Automation": "browser_mcp (Automation Studio, available)",
+    "Terminal": "terminal_mcp (Automation Studio, available)",
+    "REA": "rea (Development Studio, unavailable - stdio server did not start)",
+    "GitHub (subset)": "jarvis_mcp jarvis_github_* (available)",
+    "Notes": "notes_mcp (Automation Studio, available)",
+    "Scheduling": "automation (not connected)"
+  },
+  "guards": [
+    "Do not install any researched repository blindly.",
+    "Do not overwrite ~/.config/opencode or ASH config/mcp_servers.json without approval.",
+    "Do not grant unrestricted permissions; reads auto, writes/publish/pay/destroy approval-gated.",
+    "No spend and no paid dependencies; optional free keys only.",
+    "SAGE remains the independent approval gate; nothing here bypasses it.",
+    "GPL-licensed code (serena) is referenced, never incorporated into ASH (Apache-2.0)."
+  ]
+}

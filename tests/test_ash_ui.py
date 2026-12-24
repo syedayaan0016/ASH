@@ -105,7 +105,8 @@ def test_agentic_navigation_and_live_screens_are_present():
         assert f'data-screen="{screen}"' in html
     assert 'id="assistantOrb"' in html
     assert "SpeechRecognition" in script
-    assert all(endpoint in script for endpoint in ("/api/workers", "/api/tasks", "/api/jobs", "/api/proposals"))
+    assert "/api/agents/overview" in script
+    assert all(endpoint in script for endpoint in ("/api/tasks", "/api/jobs", "/api/proposals"))
 
 
 def test_service_worker_keeps_api_live_and_refreshes_app_script():
@@ -399,10 +400,12 @@ def test_about_endpoint_is_truthful_and_non_leaky():
 
 def test_frontend_refresh_and_memory_render_contract():
     js = web_text("js/app.js")
-    # The three independent refresh reads must be issued together, not awaited
-    # one after another; this is the measured latency improvement.
-    assert "const [status, trace, memory] = await Promise.all([" in js
-    assert "api('/api/status'), api('/api/trace'), api('/api/memory')" in js
+    # The independent refresh reads must be issued together, not awaited one
+    # after another; this is the measured latency improvement. Recent runs
+    # joins the same batch but may fail without taking status down.
+    assert "const [status, trace, memory, runs] = await Promise.all([" in js
+    assert "api('/api/status'), api('/api/trace'), api('/api/memory')," in js
+    assert "api('/api/agents/runs').catch(() => null)," in js
     # Sidebar re-render must be skipped when the visible data has not changed.
     assert "box.dataset.renderSignature === signature" in js
     # The delete-confirmation logic is shared by both memory lists.
@@ -419,8 +422,8 @@ def test_about_screen_contract_and_sanitized_errors(monkeypatch):
     assert "Privacy policy (local beta)" in html
     assert "operator/legal review required" in html.lower()
     assert "No analytics" in html
-    assert "Clear saved conversation" in html
-    assert "Export conversation (JSON)" in html
+    assert "Clear current conversation" in html
+    assert "Export current conversation (JSON)" in html
 
     # S1: local storage read errors must not leak raw OSError text/paths.
     def boom():
@@ -708,8 +711,10 @@ def test_frontend_busy_state_and_workspace_render_guard():
     assert "list.dataset.renderSignature === signature" in js
     # Status live regions must only be updated on change.
     assert "function setTextIfChanged" in js
-    # The Razorpay checkout URL must carry the session token.
-    assert "token=' + encodeURIComponent(ASH_TOKEN)" in js
+    # The checkout URL carries only the server's order-scoped capability;
+    # the session token must never be appended to a URL.
+    assert "token=' + encodeURIComponent(ASH_TOKEN)" not in js
+    assert "location.origin + order.url" in js
     # Constant-time comparison must tolerate non-ASCII header values.
     server_src = (ROOT / "ash_ui" / "server.py").read_text(encoding="utf-8")
     assert "def constant_time_equal" in server_src
@@ -787,10 +792,9 @@ def test_unified_redesign_contract():
     for glyph in ("⌂", "◉", "✧", "↻", "▤", "▧", "ⓘ", "⋯", "🎙", "⌕"):
         assert glyph not in html
     assert '<svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>' in html
-    # Shared overflow navigation on desktop (Settings/Automation inside it).
-    assert 'id="navOverflow"' in html
-    assert 'id="navMoreBtn"' in html
-    assert "$('navMoreBtn')?.addEventListener('click'" in js
+    # Settings and Automation are primary nav buttons on desktop (out of overflow).
+    assert 'data-screen="settings"' in html
+    assert 'data-screen="automation"' in html
     # Home status strip + Activity strip (real counts only).
     assert 'id="homeStatusDetails"' in html
     assert 'id="homeActivity"' in html
@@ -915,3 +919,294 @@ def test_infra_status_payload_shape():
         for needle in ("secret", "api_key", "access_token", "session_token",
                        "sk-", "gsk_", "ai_za", "bearer"):
             assert needle not in dumped, needle
+
+
+def test_agents_registry_api_is_token_gated_and_read_only():
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_port
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents")
+        assert conn.getresponse().status == 401
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents", headers={"X-ASH-Token": session_token(port)})
+        response = conn.getresponse()
+        data = json.loads(response.read())
+        conn.close()
+        assert response.status == 200
+        agents = data["agents"]
+        assert agents
+        for agent in agents:
+            assert {"id", "name", "capabilities", "tools", "context_scope"} <= set(agent)
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def test_agents_overview_api_is_token_gated_and_real():
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_port
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents/overview")
+        assert conn.getresponse().status == 401
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents/overview", headers={"X-ASH-Token": session_token(port)})
+        response = conn.getresponse()
+        data = json.loads(response.read())
+        conn.close()
+        assert response.status == 200
+        assert isinstance(data.get("agents"), list) and data["agents"]
+        agent = data["agents"][0]
+        assert "permissions" in agent
+        assert {"tools", "context_scope"} <= set(agent["permissions"].keys())
+        assert "progress" in agent
+        assert "active_workers" in agent["progress"]
+        assert "run_steps" in agent["progress"]
+        assert "assigned_steps" in agent["progress"]["run_steps"]
+        assert "recent_runs" in agent["progress"]["run_steps"]
+        assert isinstance(data.get("summary"), dict)
+        for key in ("workers", "tasks", "jobs", "proposals", "runs"):
+            assert key in data["summary"]
+        assert isinstance(data.get("runs"), list)
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def test_agents_run_detail_api_is_read_only_and_bounded():
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_port
+    try:
+        # invalid id rejected
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents/run?id=../bad", headers={"X-ASH-Token": session_token(port)})
+        response = conn.getresponse(); response.read(); conn.close()
+        assert response.status == 400
+
+        # missing run is 404
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents/run?id=missing-run", headers={"X-ASH-Token": session_token(port)})
+        response = conn.getresponse(); body = json.loads(response.read()); conn.close()
+        assert response.status == 404
+        assert "error" in body
+
+        # runs list endpoint works
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/agents/runs", headers={"X-ASH-Token": session_token(port)})
+        response = conn.getresponse(); data = json.loads(response.read()); conn.close()
+        assert response.status == 200
+        assert isinstance(data.get("runs"), list)
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def test_agents_runs_present_execution_state(tmp_path, monkeypatch):
+    runs_dir = tmp_path / "workforce"
+    runs_dir.mkdir()
+    (runs_dir / "run-a.json").write_text(json.dumps({
+        "run_id": "run-a", "title": "Alpha run", "status": "running",
+        "results": {
+            "step-1": {"agent": "test-engineer", "status": "ok", "duration_ms": 12},
+            "step-2": {"agent": "test-engineer", "status": "failed", "reason": "boom"},
+            "step-3": {"agent": "writer", "status": "running"},
+        },
+    }), encoding="utf-8")
+    (runs_dir / "run-b.json").write_text(json.dumps({
+        "id": "run-b", "status": "completed",
+        "steps": [{"id": "s1", "status": "completed"}, {"id": "s2", "status": "done"}],
+        "updated_at": "2026-12-20T10:00:00Z",
+    }), encoding="utf-8")
+    # A results map must win over a stale legacy steps list (no `or` mixing).
+    (runs_dir / "run-c.json").write_text(json.dumps({
+        "run_id": "run-c", "status": "failed",
+        "results": {"only": {"agent": "tester", "status": "failed"}},
+        "steps": [{"id": "x", "status": "done"}, {"id": "y", "status": "done"}],
+    }), encoding="utf-8")
+    (runs_dir / "broken.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(server, "_workforce_runs_dir", lambda: runs_dir)
+
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_port
+    token = session_token(port)
+
+    def get(path):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", path, headers={"X-ASH-Token": token})
+        response = conn.getresponse()
+        data = json.loads(response.read())
+        conn.close()
+        return response.status, data
+
+    try:
+        status, data = get("/api/agents/runs")
+        assert status == 200
+        runs = {run["id"]: run for run in data["runs"]}
+        assert set(runs) == {"run-a", "run-b", "run-c"}  # malformed file skipped
+        alpha = runs["run-a"]
+        assert alpha["steps_total"] == 3
+        assert alpha["steps_done"] == 1
+        assert alpha["steps_failed"] == 1
+        assert alpha["steps_active"] == 1
+        assert alpha["updated_at"]  # file mtime fallback, never empty
+        assert runs["run-b"]["steps_total"] == 2
+        assert runs["run-b"]["steps_done"] == 2
+        assert runs["run-b"]["updated_at"] == "2026-12-20T10:00:00Z"
+        assert runs["run-c"]["steps_total"] == 1
+        assert runs["run-c"]["steps_done"] == 0  # stale legacy steps not counted
+
+        status, detail = get("/api/agents/run?id=run-a")
+        assert status == 200
+        run = detail["run"]
+        assert run["steps_total"] == 3
+        assert run["steps_done"] == 1
+        assert run["steps_failed"] == 1
+        assert run["steps_active"] == 1
+        by_id = {step["id"]: step for step in run["steps"]}
+        assert by_id["step-2"]["reason"] == "boom"
+        assert by_id["step-1"]["agent"] == "test-engineer"
+
+        status, overview = get("/api/agents/overview")
+        assert status == 200
+        tester = next(a for a in overview["agents"] if a["id"] == "test-engineer")
+        stats = tester["progress"]["run_steps"]
+        assert stats["assigned_steps"] == 2
+        assert stats["ok"] == 1
+        assert stats["failed"] == 1
+        assert stats["recent_runs"][0]["run_id"] == "run-a"
+        # The overview summary and the dedicated endpoint agree.
+        assert {run["id"] for run in overview["runs"]} == set(runs)
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def test_recent_runs_are_surfaced_with_execution_state():
+    html = server.index_html()
+    app = web_text("js/app.js")
+    css = web_css()
+    assert 'id="homeRuns"' in html
+    assert "/api/agents/runs" in app
+    assert "renderRecentRuns" in app
+    assert "runCard(run)" in app
+    assert "renderRunDetail" in app
+    # Progress is a real ARIA progressbar whose value comes from step counts.
+    assert "setAttribute('role', 'progressbar')" in app
+    assert "setAttribute('aria-valuenow'" in app
+    # Status text is a mapping of real states, not a hardcoded "running" label.
+    for label in ("'Completed'", "'Running'", "'Failed'", "'Queued'", "'Cancelled'"):
+        assert label in app, label
+    # Detail view presents per-step state instead of dumping raw JSON.
+    assert "JSON.stringify(detail.run || detail, null, 2)" not in app
+    assert "step.reason" in app
+    assert ".run-track" in css and ".run-fill" in css
+    assert ".run-step" in css
+
+
+def test_mobile_tabbar_scrolls_instead_of_wrapping():
+    html = server.index_html()
+    css = web_css()
+    tabbar = html.split('class="tabbar lg-glass"', 1)[1].split("</nav>", 1)[0]
+    buttons = tabbar.count("<button")
+    assert buttons >= 9  # every screen plus More
+    # A fixed column count smaller than the button count wrapped the bar onto
+    # a second row; the strip must flow and scroll horizontally instead.
+    assert "grid-template-columns: repeat(8" not in css
+    assert "grid-auto-flow: column" not in css  # no narrow-only special case
+    mobile = css.split("@media (max-width: 860px)", 1)[1]
+    tabbar_css = mobile.split(".tabbar {", 1)[1].split("}", 1)[0]
+    assert "display: flex" in tabbar_css
+    assert "overflow-x: auto" in tabbar_css
+    assert "flex: 1 0 44px" in mobile
+
+
+def test_conversations_api_lifecycle():
+    httpd = server.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_port
+    token = session_token(port)
+
+    def call(method, path, payload=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            body = json.dumps(payload) if payload is not None else None
+            headers = {"X-ASH-Token": token}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            conn.request(method, path, body=body, headers=headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/conversations")
+        assert conn.getresponse().status == 401
+        conn.close()
+
+        status, data = call("GET", "/api/conversations")
+        assert status == 200
+        active = data["active"]
+        assert active and isinstance(data["messages"], list)
+        assert data["message_limit"] == 30
+
+        status, created = call("POST", "/api/conversations/new", {})
+        assert status == 200
+        assert created["active"] and created["active"] != active
+
+        status, listed = call("GET", "/api/conversations")
+        assert status == 200
+        assert any(item["id"] == active for item in listed["conversations"])
+
+        status, deleted = call(
+            "POST", "/api/conversations/delete",
+            {"id": created["active"], "confirm": True},
+        )
+        assert status == 200
+        assert deleted["active"] == active
+
+        status, renamed = call(
+            "POST", "/api/conversations/rename", {"id": active, "title": "Renamed"},
+        )
+        assert status == 200 and renamed["conversation"]["title"] == "Renamed"
+
+        status, _ = call("POST", "/api/conversations/open", {"id": "../etc"})
+        assert status == 400
+        status, _ = call("POST", "/api/conversations/open", {"id": "conv_unknown1"})
+        assert status == 404
+        status, _ = call("POST", "/api/conversations/delete", {"id": active})
+        assert status == 400  # explicit confirmation required
+
+        # Clearing empties the current conversation; other saved ones stay.
+        status, _ = call("POST", "/api/conversation/clear", {"confirm": True})
+        assert status == 200
+        status, after = call("GET", "/api/conversations")
+        assert status == 200 and after["messages"] == []
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()
+
+
+def test_handler_socket_timeout_is_bounded():
+    assert isinstance(server.Handler.timeout, (int, float))
+    assert 0 < server.Handler.timeout <= 300

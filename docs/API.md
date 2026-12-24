@@ -19,6 +19,12 @@ and treat other local software as trusted.
 | `GET` | `/api/memory/export` | Export the current local memory profile |
 | `POST` | `/api/memory` | Execute a `/memory` command; JSON body: `{"command":"list"}` |
 | `POST` | `/api/chat` | Send a message; JSON body: `{"message":"..."}` |
+| `POST` | `/api/chat/stream` | Streaming variant of `/api/chat`; JSON body: `{"message":"...", "input_mode":"text"\|"voice"}`. Returns `text/event-stream` frames (`delta`/`done`/`error`). Enabled in the UI only via `window.ASH_STREAMING` (default off); `/api/chat` is unchanged |
+| `GET` | `/api/conversations` | Saved conversations (newest first), the active id and its last 30 messages (`message_limit`) |
+| `POST` | `/api/conversations/new` | Create and activate an empty conversation; optional `{"title":"..."}` |
+| `POST` | `/api/conversations/open` | Activate a conversation; body: `{"id":"conv_..."}` |
+| `POST` | `/api/conversations/rename` | Rename; body: `{"id":"conv_...","title":"..."}` (title capped at 80 chars) |
+| `POST` | `/api/conversations/delete` | Delete; body: `{"id":"conv_...","confirm":true}`; returns the new active conversation when the deleted one was active |
 | `GET` | `/api/workers` | Live worker registry |
 | `GET` | `/api/tasks` | Persistent task records |
 | `GET` | `/api/jobs` | Development job records |
@@ -44,6 +50,10 @@ Requests are capped at 16 KB. POST requests require `Content-Type:
 application/json`; invalid bodies and cross-origin requests receive an error
 status. Chat/provider failures are returned as a sanitized assistant message.
 The interface polls status and state but never caches `/api/*` responses.
+Saved conversations keep a full local archive (capped at 2000 messages) while
+the assistant's working context and the UI list expose only the last 30.
+There is one active conversation per server: several browser tabs share it and
+the last action wins, so the History panel re-reads the server state.
 
 Generated image URLs use a server-session signature. Image files and local
 SQLite history are restricted to owner-only permissions but are not encrypted.

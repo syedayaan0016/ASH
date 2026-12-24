@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+- MCP diagnostics: a stdio server failure now includes the child's last
+  redacted stderr lines (e.g. `node: No such file or directory` for REA)
+  instead of only "closed its output"; stdio `env` templates are expanded
+  when the child starts, and a missing `${VAR}` is reported by
+  `missing_credentials()` like a missing header.
+- MCP reconnect: a client that hits a transport error is now discarded
+  before the retry, so the retry reconnects instead of reusing the dead
+  connection (a crashed stdio server could never recover before).
+- Provider capability truth: the registry's `streaming` flag now matches
+  the adapters (OpenAI-compatible providers stream; Gemini, Anthropic and
+  Ollama do not), enforced by a consistency test.
+- Unified MCP integration hub (`mcp_hub/`): a standard-library MCP client for
+  streamable HTTP (JSON and SSE) and stdio servers, a registry with
+  environment-expanded credentials (never stored or displayed), parallel tool
+  discovery with schema-drift detection, a capability router, a dependency-aware
+  workflow orchestrator with bounded parallelism/retries/cancellation, an
+  approval policy that always gates publishing, payments and deletion, output
+  screening for prompt injection, JSON-schema argument validation, rate
+  limiting, redacted audit logging, verified artifact collection and task
+  history. Four studios (Development, Creative, Social, Automation) cover the
+  TITAN plugin inventory. New `/api/mcp/*` routes and an Integrations screen in
+  the Liquid Glass UI. Verified against 18 local servers (484 tools); REA,
+  Android Automation and the disabled 2D Video Editing Studio are reported
+  unavailable rather than assumed.
+- Chat intelligence layer: safe DOM-built markdown (headings, lists, inline
+  code, http(s)-only links), code blocks with Copy, per-message Copy,
+  Regenerate on the latest reply, Retry after failures, a real typing state,
+  Stop for in-flight replies (AbortController), in-conversation search that
+  actually filters rows, text-file attachments capped below the server request
+  limit, a 200-message DOM cap, and a read-only Intelligence & Infrastructure
+  dashboard in Settings backed by `/api/infra/status` + `/api/capabilities`,
+  and a workforce roster on the Agents screen (`/api/agents`) showing each
+  role's tools/permissions and context scope next to running workers and
+  not-yet-executed proposals.
+- Multi-conversation history (owner-approved): `core/conversation_store.py`
+  keeps named conversations as 0600 JSON files under `memory/conversations/`
+  with an `active.json` pointer, migrates the existing `chat.json`, validates
+  ids against path traversal, and switches the assistant's working context by
+  rewriting `chat.json`. New `/api/conversations` routes (list, new, open,
+  rename, delete with explicit confirmation) back a History panel in the chat
+  header. The archive keeps up to 2000 messages per conversation while the
+  assistant's working context and the UI list stay at the last 30; a shared
+  state lock, journaled switching and overlap merging prevent a slow reply from
+  overwriting a conversation switch.
+- UI audit fixes: manual Reduce-motion now reaches all descendants, payment
+  presence flags exposed by `/api/payments/config` (never key material), the
+  agent bar is labelled as a workload split instead of progress, runtime state
+  errors/divergences surface instead of reading as zeros, live mute label and
+  `interrupted` orb and native-voice orb states corrected, top safe-area inset.
+- Security hardening: Dockerfile creates the user before `COPY --chown`, the
+  mock webhook fails closed without an explicit secret, Owner Portal login is
+  throttled and rejects cross-site POSTs, webhook `Content-Length` is parsed
+  defensively, Razorpay payment ids are validated before URL interpolation,
+  `.dockerignore` excludes env variants/build/logs, CI token is read-only,
+  the launch-check temp dir is unpredictable, and payment retry is gated on the
+  Razorpay provider; regression tests added.
 - Unified redesign (SAGE-approved, owner Option A): one token/glass system
   with inline SVG icons, motion tokens (no overshoot/infinite loops,
   transform-only progress), shared overflow navigation, Home status +

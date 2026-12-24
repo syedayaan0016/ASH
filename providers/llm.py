@@ -89,6 +89,24 @@ class ProviderError(Exception):
         self.retry_after = retry_after
 
 
+class StreamInterrupted(Exception):
+    """A provider stream failed after deltas were already yielded.
+
+    ``partial`` is the joined text yielded so far, ``provider`` is the id
+    of the provider whose stream was interrupted, and ``error`` is the
+    exception that ended the stream.
+    """
+
+    def __init__(self, partial, provider, error):
+        self.partial = partial
+        self.provider = provider
+        self.error = error
+        message = f"stream interrupted for provider '{provider}'"
+        if error is not None:
+            message = f"{message}: {error}"
+        super().__init__(message)
+
+
 # Per-thread token usage reported by the last adapter call. A shared provider
 # instance can serve concurrent requests, so usage must not live on the
 # provider object itself.
@@ -349,11 +367,174 @@ class _OpenAICompatible:
         choices = data.get("choices", [])
         if not choices:
             raise ProviderError(f"{self.name}: no choices returned.")
-        message = choices[0].get("message", {})
-        text = (message.get("content") or "").strip()
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        message = choice.get("message") or {}
+        content = message.get("content")
+        text = content.strip() if isinstance(content, str) else ""
         if not text:
-            raise ProviderError(f"{self.name}: empty response.")
+            raise ProviderError(
+                self._empty_response_reason(message, choice, max_tokens)
+            )
         return text
+
+    def _empty_response_reason(self, message, choice, max_tokens):
+        """Explain an empty ``message.content`` without inventing a reply.
+
+        A reasoning model can spend the whole ``max_tokens`` budget on hidden
+        reasoning and return ``content: ""`` with ``finish_reason: "length"``.
+        That is a real upstream empty response, not a parsing bug, but the
+        generic wording hid the cause.
+        """
+        finish = str(choice.get("finish_reason") or "")
+        refusal = message.get("refusal")
+        if isinstance(refusal, str) and refusal.strip():
+            return (f"{self.name}: request refused: "
+                    f"{sanitize_error(refusal)[:200]}")
+        reasoning = message.get("reasoning") or message.get("reasoning_content")
+        has_reasoning = isinstance(reasoning, str) and bool(reasoning.strip())
+        if finish == "content_filter":
+            return (f"{self.name}: response blocked by the provider's "
+                    "content filter.")
+        if finish == "length":
+            detail = (f"{self.name}: response was truncated before any visible "
+                      f"content (max_tokens={max_tokens}).")
+            if has_reasoning:
+                detail += " The model spent the budget on hidden reasoning."
+            return detail
+        if has_reasoning:
+            return (f"{self.name}: the model returned only hidden reasoning, "
+                    "no visible content.")
+        suffix = f" (finish_reason={finish})" if finish else ""
+        return f"{self.name}: empty response{suffix}."
+
+    def _resolved_base_url(self):
+        """Base URL for a streaming request (subclasses may adjust it)."""
+        return self.base_url
+
+    def stream(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
+               max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
+        """Yield reply deltas from the OpenAI-compatible SSE endpoint.
+
+        Raises ``ProviderError`` before yielding anything on configuration,
+        HTTP or network failure (so the router can fall back to the next
+        candidate); a failure after deltas exist propagates as-is for the
+        router to wrap in ``StreamInterrupted``. One attempt only: the
+        router owns fallback, and retrying a consumed stream would
+        duplicate text the user may already have seen.
+        """
+        key = self.api_key()
+        if self.requires_key and not key:
+            raise ProviderError(f"{self.name}: missing {self.env_key}.")
+
+        model = model or self.default_model
+        url = f"{self._resolved_base_url()}/chat/completions"
+        headers = {"Content-Type": "application/json",
+                   "Accept": "text/event-stream"}
+        if self.requires_key:
+            headers["Authorization"] = f"Bearer {key}"
+        headers.update(self.extra_headers)
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        request_kwargs = {
+            "headers": headers, "json": payload, "timeout": timeout,
+            "stream": True, "allow_redirects": False,
+        }
+        if self.is_local:
+            request_kwargs["proxies"] = {"http": None, "https": None}
+        try:
+            response = requests.request("POST", url, **request_kwargs)
+        except requests.RequestException as error:
+            raise ProviderError(
+                f"network error: {sanitize_error(error)}") from error
+
+        status = getattr(response, "status_code", 0)
+        if status == 429:
+            delay = clamp_cooldown(
+                parse_retry_after((getattr(response, "headers", {}) or {})
+                                  .get("Retry-After")),
+                default=300,
+            )
+            _record_rate_limit(self.name, retry_delay=delay)
+            raise ProviderError(
+                "rate limited (HTTP 429).", status_code=429,
+                retry_after=delay,
+            )
+        if status >= 400:
+            raise ProviderError(
+                f"HTTP {status}: {_safe_detail(response)}", status_code=status,
+            )
+
+        yielded = False
+        reasoning_seen = False
+        finish_reason = ""
+        try:
+            for raw_line in response.iter_lines(decode_unicode=True):
+                if raw_line is None:
+                    continue
+                line = raw_line.decode("utf-8", "replace") \
+                    if isinstance(raw_line, (bytes, bytearray)) \
+                    else str(raw_line)
+                line = line.strip()
+                if not line or line.startswith(":") or \
+                        not line.startswith("data:"):
+                    continue
+                payload_text = line[len("data:"):].strip()
+                if payload_text == "[DONE]":
+                    break
+                try:
+                    data = json.loads(payload_text)
+                except ValueError as error:
+                    raise ProviderError(
+                        f"{self.name}: invalid stream data.") from error
+                if isinstance(data, dict) and isinstance(
+                        data.get("usage"), dict):
+                    _set_usage(self.name, *_usage_from_openai(data))
+                for choice in data.get("choices", []) \
+                        if isinstance(data, dict) else []:
+                    delta = choice.get("delta") or {}
+                    content = delta.get("content")
+                    if isinstance(content, str) and content:
+                        yielded = True
+                        yield content
+                    elif isinstance(delta.get("reasoning"), str) \
+                            and delta["reasoning"]:
+                        reasoning_seen = True
+                    if choice.get("finish_reason"):
+                        finish_reason = str(choice["finish_reason"])
+        except requests.RequestException as error:
+            raise ProviderError(
+                f"network error: {sanitize_error(error)}") from error
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - closing is best-effort
+                    pass
+        if not yielded:
+            if finish_reason == "content_filter":
+                raise ProviderError(
+                    f"{self.name}: stream blocked by the provider's content "
+                    "filter."
+                )
+            if finish_reason == "length":
+                detail = (f"{self.name}: stream ended before any visible content "
+                          "(max_tokens reached)")
+                if reasoning_seen:
+                    detail += "; the model spent the budget on hidden reasoning"
+                raise ProviderError(detail + ".")
+            if reasoning_seen:
+                raise ProviderError(
+                    f"{self.name}: the model returned only hidden reasoning, "
+                    "no visible content."
+                )
+            raise ProviderError(f"{self.name}: empty response.")
 
 
 class OpenAIProvider(_OpenAICompatible):
@@ -445,6 +626,18 @@ class CloudflareWorkersAIProvider(_OpenAICompatible):
     def is_available(self):
         return bool(self.api_key() and self._account_id())
 
+    def _resolved_base_url(self):
+        account = self._account_id()
+        if account is None:
+            raise ProviderError(
+                "cloudflare-workers-ai: missing or invalid CLOUDFLARE_ACCOUNT_ID."
+            )
+        self.base_url = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{account}/ai/v1"
+        )
+        return self.base_url
+
     def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
         account = self._account_id()
@@ -516,6 +709,12 @@ class LlamaCppProvider(_OpenAICompatible):
 
         self._availability_cache = (now, available)
         return available
+
+    def _resolved_base_url(self):
+        if not _provider_registry.validate_local_endpoint(self.endpoint()):
+            raise ProviderError("llama-cpp: endpoint must be a loopback address.")
+        self.base_url = self.base_url_for()
+        return self.base_url
 
     def chat(self, messages, model=None, temperature=DEFAULT_TEMPERATURE,
              max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT):
@@ -857,6 +1056,24 @@ def _local_preferred():
     return bool(env_flag("ASH_PREFER_LOCAL"))
 
 
+def _provider_stream(provider_obj, messages, *, model, temperature, max_tokens,
+                     timeout):
+    """Return an iterator of text deltas for one provider attempt.
+
+    A provider may implement ``stream(self, messages, model=..., temperature=...,
+    max_tokens=..., timeout=...)``; it must raise before yielding anything if
+    it fails. A provider without ``stream`` is wrapped as a single-chunk
+    generator around its one ``chat(...)`` call.
+    """
+    stream = getattr(provider_obj, "stream", None)
+    if callable(stream):
+        return stream(messages, model=model, temperature=temperature,
+                      max_tokens=max_tokens, timeout=timeout)
+    reply = provider_obj.chat(messages, model=model, temperature=temperature,
+                               max_tokens=max_tokens, timeout=timeout)
+    return iter([reply])
+
+
 class LLMRouter:
     """Capability-aware provider router with fallback and quota accounting.
 
@@ -1062,6 +1279,27 @@ class LLMRouter:
         _record_success(name, _take_usage(name))
         return result
 
+    def _open_stream(self, name, provider_obj, messages, *, model, temperature,
+                     max_tokens, timeout):
+        """Open the delta stream for one candidate attempt.
+
+        Providers with a ``stream`` method use the module-level adapter
+        helper. Providers without one keep going through ``_call`` (one
+        ``chat(...)`` call, yielded as a single delta).
+        """
+        if callable(getattr(provider_obj, "stream", None)):
+            stream = _provider_stream(
+                provider_obj, messages, model=model, temperature=temperature,
+                max_tokens=max_tokens, timeout=timeout,
+            )
+            return (stream if hasattr(stream, "__next__") else iter(stream)), False
+        # ``_call`` already records the request in the quota manager.
+        reply = self._call(
+            name, provider_obj, messages, model=model, temperature=temperature,
+            max_tokens=max_tokens, timeout=timeout,
+        )
+        return iter([reply]), True
+
     @staticmethod
     def _check_cancelled(cancel_event):
         if cancel_event is not None and cancel_event.is_set():
@@ -1178,11 +1416,13 @@ class LLMRouter:
             )
 
         errors = []
+        tried = []
         for name in candidates:
             self._check_cancelled(cancel_event)
             provider_obj = self.providers.get(name)
             if provider_obj is None:
                 continue
+            tried.append(name)
             try:
                 return self._call(
                     name, provider_obj, messages, model=model,
@@ -1194,10 +1434,157 @@ class LLMRouter:
                 errors.append(f"{name}: [{failure.kind}] {sanitized}")
 
         if errors:
-            detail = "All providers failed."
-            if not _local_only_mode():
-                detail += " No local AI fallback is available (offline)."
-            raise ProviderError(detail + "\n" + "\n".join(errors))
+            raise ProviderError(self._all_failed_message(errors, tried))
+        raise ProviderError(
+            "No providers are available. Configure an API key or start "
+            "a local AI server."
+        )
+
+    def _all_failed_message(self, errors, tried):
+        """Explain a total failure without claiming an untrue cause.
+
+        The old text always said the local fallback was missing, even when a
+        local server had been tried and had failed, and it asserted
+        "(offline)" without knowing the network state.
+        """
+        detail = "All providers failed."
+        if _local_only_mode():
+            detail += " Local-only mode is on."
+        else:
+            local_tried = [
+                name for name in tried
+                if self.providers.get(name) is not None
+                and self._privacy(name, self.providers[name]) == "local"
+            ]
+            if local_tried:
+                detail += (" Local AI was tried too ("
+                           + ", ".join(local_tried)
+                           + "); see its error below.")
+            else:
+                detail += (" No local AI server (Ollama or llama.cpp) is "
+                           "available to fall back to.")
+        return detail + "\n" + "\n".join(errors)
+
+    def chat_stream(self, messages, *, model=None, temperature=DEFAULT_TEMPERATURE,
+                    max_tokens=DEFAULT_MAX_TOKENS, timeout=DEFAULT_TIMEOUT,
+                    provider=None, required_capabilities=None, cancel_event=None):
+        """Yield reply text deltas, falling back only before the first delta.
+
+        Routing, eligibility, cooldown, quota and cancellation rules match
+        ``chat()``. Once a candidate has yielded at least one delta, a later
+        failure ends the stream with ``StreamInterrupted`` carrying the
+        partial text; the next candidate is never tried after that.
+        """
+        self._check_cancelled(cancel_event)
+
+        if provider is not None:
+            provider_obj = self.providers.get(provider)
+            if provider_obj is None:
+                raise ProviderError(f"provider '{provider}' is unknown.")
+            paid_allowed = self._paid_allowed()
+            if not self._eligible(
+                provider, provider_obj, required_capabilities, paid_allowed
+            ):
+                # Explicit selection is a request, not a policy override: it
+                # must satisfy the same privacy, spend, cooldown, capability
+                # and quota rules as automatic routing, and fail loudly.
+                raise ProviderError(
+                    self._refusal_message(
+                        provider, provider_obj, required_capabilities,
+                        paid_allowed,
+                    )
+                )
+            candidates = [provider]
+        else:
+            candidates = self.available(required_capabilities)
+            if not candidates:
+                if _local_only_mode():
+                    raise ProviderError(
+                        "No local AI provider is available in local-only mode. "
+                        "Start Ollama or llama.cpp and try again."
+                    )
+                raise ProviderError(
+                    "No providers are available. Configure an API key or start "
+                    "a local AI server."
+                )
+
+        errors = []
+        tried = []
+        for name in candidates:
+            self._check_cancelled(cancel_event)
+            provider_obj = self.providers.get(name)
+            if provider_obj is None:
+                continue
+            tried.append(name)
+            try:
+                stream, already_recorded = self._open_stream(
+                    name, provider_obj, messages, model=model,
+                    temperature=temperature, max_tokens=max_tokens,
+                    timeout=timeout,
+                )
+            except Exception as error:  # noqa: BLE001 - fall back before first delta
+                failure, sanitized = self._note_failure(name, error)
+                errors.append(f"{name}: [{failure.kind}] {sanitized}")
+                continue
+
+            deltas = []
+            failed = False
+            if hasattr(stream, "__next__"):
+                iterator = stream
+            else:
+                iterator = iter(stream)
+            while True:
+                # Cancel is checked before pulling the next delta from the
+                # current candidate.
+                if cancel_event is not None and cancel_event.is_set():
+                    if deltas:
+                        raise StreamInterrupted(
+                            partial="".join(deltas), provider=name,
+                            error=ProviderError("request cancelled."),
+                        )
+                    raise ProviderError("request cancelled.")
+                try:
+                    delta = next(iterator)
+                except StopIteration:
+                    break
+                except Exception as error:  # noqa: BLE001
+                    if deltas:
+                        raise StreamInterrupted(
+                            partial="".join(deltas), provider=name,
+                            error=error,
+                        )
+                    failure, sanitized = self._note_failure(name, error)
+                    errors.append(f"{name}: [{failure.kind}] {sanitized}")
+                    failed = True
+                    break
+                deltas.append(delta)
+                yield delta
+
+            if deltas:
+                # The candidate produced deltas and finished normally:
+                # record the attempt and stop the stream here. Providers
+                # without a native stream were already recorded by _call.
+                self._health[name] = "healthy"
+                if not already_recorded:
+                    _record_success(name, _take_usage(name))
+                return
+            if not failed:
+                # A provider that was available but streamed no content is an
+                # invalid response, not a missing provider: say so instead of
+                # falling through to "No providers are available".
+                self._note_failure(
+                    name,
+                    ProviderError(f"{name}: empty response (the stream ended "
+                                  "without any content)."),
+                )
+                errors.append(
+                    f"{name}: [invalid_response] empty response (the stream "
+                    "ended without any content)."
+                )
+            # No delta from this candidate: fall back to the next candidate.
+
+        if errors:
+            raise ProviderError(self._all_failed_message(errors, tried))
         raise ProviderError(
             "No providers are available. Configure an API key or start "
             "a local AI server."
@@ -1220,6 +1607,7 @@ class LLMRouter:
     def status(self):
         result = {}
         for name, provider in self.providers.items():
+            privacy = self._privacy(name, provider)
             try:
                 available = provider.is_available()
             except Exception:  # noqa: BLE001
@@ -1242,7 +1630,7 @@ class LLMRouter:
                 "available": available,
                 "in_cooldown": self._in_cooldown(name),
                 "cooldown_remaining": self._cooldown_remaining(name),
-                "privacy": self._privacy(name, provider),
+                "privacy": privacy,
                 "free_tier": None if info is None else info.free_tier,
                 "health": self._health.get(
                     name, None if info is None else info.health_status
@@ -1297,6 +1685,10 @@ def get_router():
 
 def chat(messages, **kwargs):
     return get_router().chat(messages, **kwargs)
+
+
+def chat_stream(messages, **kwargs):
+    return get_router().chat_stream(messages, **kwargs)
 
 
 def available_providers(required_capabilities=None):

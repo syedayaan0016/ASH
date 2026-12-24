@@ -30,6 +30,7 @@ from core.context import (
 from core.relevance import select_relevant_history
 from core.compaction import compact_history, context_budget, estimate_tokens
 from core.conversation import is_likely_follow_up
+from core.state_lock import LOCK as STATE_LOCK
 from core.personality import load_personality, personality_instruction
 from core.content_policy import policy_flags, policy_instruction
 
@@ -38,6 +39,8 @@ from core.content_policy import policy_flags, policy_instruction
 try:
     from providers.llm import (
         chat as llm_chat,
+        chat_stream as llm_stream,
+        StreamInterrupted,
         ProviderError,
         get_router,
         sanitize_error,
@@ -45,12 +48,29 @@ try:
     )
     _LLM_IMPORT_ERROR = None
 except (ImportError, ModuleNotFoundError) as exc:  # noqa: BLE001
-    llm_chat = None
-    ProviderError = None
-    get_router = None
-    sanitize_error = lambda value: str(value)[:500]  # noqa: E731
-    classify_error = lambda value: "execution"
-    _LLM_IMPORT_ERROR = exc
+    # Older provider layers do not expose the streaming API yet; keep the
+    # non-streaming names importable in that case.
+    try:
+        from providers.llm import (
+            chat as llm_chat,
+            StreamInterrupted,
+            ProviderError,
+            get_router,
+            sanitize_error,
+            classify_error,
+        )
+    except (ImportError, ModuleNotFoundError):
+        llm_chat = None
+        llm_stream = None
+        StreamInterrupted = None
+        ProviderError = None
+        get_router = None
+        sanitize_error = lambda value: str(value)[:500]  # noqa: E731
+        classify_error = lambda value: "execution"
+        _LLM_IMPORT_ERROR = exc
+    else:
+        llm_stream = None
+        _LLM_IMPORT_ERROR = None
 
 # Non-sensitive diagnostics for the local UI. Never store message text here.
 LAST_CONTEXT = {}
@@ -170,55 +190,58 @@ SYSTEM = (
 
 # Conversation memory
 def load_memory():
-    try:
-        descriptor = os.open(
-            MEMORY, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        )
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "r", encoding="utf-8") as file:
-            data = json.load(file)
+    with STATE_LOCK:
+        try:
+            descriptor = os.open(
+                MEMORY, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            )
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "r", encoding="utf-8") as file:
+                data = json.load(file)
 
-        if not isinstance(data, list):
+            if not isinstance(data, list):
+                return []
+
+            return [
+                message for message in data
+                if isinstance(message, dict)
+                and message.get("role") in ("user", "assistant")
+                and isinstance(message.get("content"), str)
+                and message["content"].strip()
+            ][-30:]
+
+        except (OSError, json.JSONDecodeError):
             return []
-
-        return [
-            message for message in data
-            if isinstance(message, dict)
-            and message.get("role") in ("user", "assistant")
-            and isinstance(message.get("content"), str)
-            and message["content"].strip()
-        ][-30:]
-
-    except (OSError, json.JSONDecodeError):
-        return []
 
 
 def clear_conversation_history():
     """Remove locally persisted conversation context, temp and backup files."""
-    for filename in (MEMORY, MEMORY + ".tmp", MEMORY + ".backup"):
-        try:
-            os.unlink(filename)
-        except FileNotFoundError:
-            pass
-    LAST_CONTEXT.clear()
-    return True
+    with STATE_LOCK:
+        for filename in (MEMORY, MEMORY + ".tmp", MEMORY + ".backup"):
+            try:
+                os.unlink(filename)
+            except FileNotFoundError:
+                pass
+        LAST_CONTEXT.clear()
+        return True
 
 
 def save_memory(messages):
-    try:
-        temporary = MEMORY + ".tmp"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(temporary, flags, 0o600)
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(messages[-30:], file, indent=2)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, MEMORY)
-        os.chmod(MEMORY, 0o600)
+    with STATE_LOCK:
+        try:
+            temporary = MEMORY + ".tmp"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(temporary, flags, 0o600)
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                json.dump(messages[-30:], file, indent=2)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, MEMORY)
+            os.chmod(MEMORY, 0o600)
 
-    except OSError as error:
-        print(f"Memory warning: {error}")
+        except OSError as error:
+            print(f"Memory warning: {error}")
 
 
 # Prepare compact conversation context for the AI
@@ -283,21 +306,13 @@ def _provider_status_snapshot():
     return {}
 
 
-# Main AI conversation
-def chat(question, input_mode="text"):
-    question = question.strip() if isinstance(question, str) else ""
+def _llm_availability():
+    """Return ``(configured, availability_check_failed)`` for the router.
 
-    if not question:
-        return "I didn't catch that. Could you say it again?"
-
-    if llm_chat is None:
-        logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
-        LAST_CONTEXT.update({"ai_used": False})
-        return "My AI service isn't available right now. Please try again later."
-
-    # Distinguish "no keys configured" from cooldown/failure/unexpected errors.
-    # An exception while checking availability must NOT be reported as a
-    # missing API key.
+    Mirrors the availability check historically inlined in ``chat()``:
+    an exception while checking availability must NOT be reported as a
+    missing API key.
+    """
     configured = False
     availability_check_failed = False
     try:
@@ -315,10 +330,33 @@ def chat(question, input_mode="text"):
     except Exception:  # noqa: BLE001
         availability_check_failed = True
         logger.warning("Router availability check failed: %s", _sanitize(get_router))
-    if (not configured) and (not availability_check_failed):
-        LAST_CONTEXT.update({"ai_used": False})
-        return "My API key isn't configured yet."
+    return configured, availability_check_failed
 
+
+class _BuiltPrompt(tuple):
+    """``(llm_messages, context_info)`` pair returned by ``_build_prompt``.
+
+    Also carries the ``stored_messages`` loaded for this turn (before the
+    new exchange is appended) so callers extend and save that exact list,
+    exactly as ``chat()`` did when prompt building was inline.
+    """
+
+    def __new__(cls, llm_messages, context_info, stored_messages):
+        self = super().__new__(cls, (llm_messages, context_info))
+        self.stored_messages = stored_messages
+        return self
+
+
+def _build_prompt(question, input_mode="text"):
+    """Build ``(llm_messages, last_context_info)`` for one turn.
+
+    This is the prompt-building portion formerly inline in ``chat()``:
+    load stored history, assemble the system prompt (personality, policy,
+    conversation/dynamic context, personal memory, voice mode), select and
+    compact relevant history, and derive the privacy-safe trace dict that
+    ``chat()`` installs into ``LAST_CONTEXT`` before calling the LLM.
+    ``question`` must already be stripped and non-empty.
+    """
     stored_messages = load_memory()
 
     profile = load_personality()
@@ -375,8 +413,7 @@ def chat(question, input_mode="text"):
     )
 
     # Transparent, privacy-safe trace for the local UI: counts and flags only.
-    LAST_CONTEXT.clear()
-    LAST_CONTEXT.update({
+    context_info = {
         "input_chars": len(question),
         "history_messages": len(history),
         "estimated_prompt_tokens": estimate_tokens(json.dumps(llm_messages)),
@@ -390,7 +427,38 @@ def chat(question, input_mode="text"):
         "compaction_tokens_after": compacted["estimated_tokens_after"],
         "personality_mode": profile["mode"],
         "profanity_permitted": profile["profanity_permitted"],
-    })
+    }
+
+    return _BuiltPrompt(llm_messages, context_info, stored_messages)
+
+
+# Main AI conversation
+def chat(question, input_mode="text"):
+    question = question.strip() if isinstance(question, str) else ""
+
+    if not question:
+        return "I didn't catch that. Could you say it again?"
+
+    if llm_chat is None:
+        logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
+        LAST_CONTEXT.update({"ai_used": False})
+        return "My AI service isn't available right now. Please try again later."
+
+    # Distinguish "no keys configured" from cooldown/failure/unexpected errors.
+    # An exception while checking availability must NOT be reported as a
+    # missing API key.
+    configured, availability_check_failed = _llm_availability()
+    if (not configured) and (not availability_check_failed):
+        LAST_CONTEXT.update({"ai_used": False})
+        return "My API key isn't configured yet."
+
+    built = _build_prompt(question, input_mode)
+    llm_messages, context_info = built
+    stored_messages = built.stored_messages
+
+    # Transparent, privacy-safe trace for the local UI: counts and flags only.
+    LAST_CONTEXT.clear()
+    LAST_CONTEXT.update(context_info)
 
     ai_used = False
     try:
@@ -421,6 +489,111 @@ def chat(question, input_mode="text"):
     save_memory(stored_messages)
 
     return answer
+
+
+def chat_stream(question, input_mode="text", cancel_event=None):
+    """Yield reply deltas for one turn, mirroring ``chat()`` exactly.
+
+    Early returns in ``chat()`` become a single yielded delta. After the
+    prompt is built (see ``_build_prompt``), deltas from the provider
+    stream are yielded as they arrive and accumulated; the memory save and
+    ``LAST_CONTEXT`` update happen exactly once, at the end. If the stream
+    is interrupted after deltas were yielded, the partial reply is still
+    stored and the ``StreamInterrupted`` is re-raised so the caller can
+    surface the partial text as an error. A failure before/interleaved
+    with no usable reply yields the classified provider error (as in
+    ``chat()``) and stores nothing.
+    """
+    question = question.strip() if isinstance(question, str) else ""
+
+    if not question:
+        yield "I didn't catch that. Could you say it again?"
+        return
+
+    if llm_chat is None:
+        logger.error("LLM router unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
+        LAST_CONTEXT.update({"ai_used": False})
+        yield "My AI service isn't available right now. Please try again later."
+        return
+
+    # Distinguish "no keys configured" from cooldown/failure/unexpected errors.
+    # An exception while checking availability must NOT be reported as a
+    # missing API key.
+    configured, availability_check_failed = _llm_availability()
+    if (not configured) and (not availability_check_failed):
+        LAST_CONTEXT.update({"ai_used": False})
+        yield "My API key isn't configured yet."
+        return
+
+    built = _build_prompt(question, input_mode)
+    llm_messages, context_info = built
+    stored_messages = built.stored_messages
+
+    # Transparent, privacy-safe trace for the local UI: counts and flags only.
+    LAST_CONTEXT.clear()
+    LAST_CONTEXT.update(context_info)
+
+    if llm_stream is None:
+        logger.error("LLM streaming unavailable: %s", _sanitize(_LLM_IMPORT_ERROR))
+        LAST_CONTEXT.update({"ai_used": False})
+        yield "My AI service isn't available right now. Please try again later."
+        return
+
+    deltas = []
+    interrupted = None
+    try:
+        for delta in llm_stream(
+            llm_messages, temperature=0.8, max_tokens=500,
+            cancel_event=cancel_event,
+        ):
+            deltas.append(delta)
+            yield delta
+    except Exception as error:  # noqa: BLE001
+        if StreamInterrupted is not None and isinstance(error, StreamInterrupted):
+            interrupted = error
+        else:
+            logger.warning("AI provider failure: %s", _sanitize(error))
+            LAST_CONTEXT.update({"ai_used": False})
+            yield _classify_provider_error(error)
+            return
+
+    reply = "".join(deltas)
+
+    if interrupted is not None:
+        # A failure after deltas were shown must not silently lose the
+        # partial reply: store it (when it carries text) and update the
+        # trace exactly once, then let the caller emit an error event
+        # carrying the partial text and the original interruption.
+        if reply.strip():
+            stored_messages.extend([
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": reply},
+            ])
+            save_memory(stored_messages)
+        LAST_CONTEXT.update({
+            "ai_used": bool(deltas),
+            **policy_flags(question, reply),
+        })
+        raise interrupted
+
+    if not reply.strip():
+        LAST_CONTEXT.update({"ai_used": False})
+        yield "I received an empty response. Let's try again."
+        return
+
+    # A non-empty reply from a provider means AI was actually used for this
+    # turn; deterministic offline operations (memory, tasks, settings) keep
+    # ai_used=False so the UI can label output honestly.
+    stored_messages.extend([
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": reply},
+    ])
+    LAST_CONTEXT.update({
+        "ai_used": True,
+        **policy_flags(question, reply),
+    })
+
+    save_memory(stored_messages)
 
 
 def _sanitize(value):

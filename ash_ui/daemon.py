@@ -833,10 +833,14 @@ def serve_daemon_child(host, port, instance_id, script_path):
             compare_and_swap_state(runtime_fd, record, updated)
             record = updated
         from ash_ui.server import create_server
-        server = create_server(
-            host, port, instance_id=instance_id,
-            control_token=record["control_token"],
-        )
+        try:
+            server = create_server(
+                host, port, instance_id=instance_id,
+                control_token=record["control_token"],
+            )
+        except OSError as error:
+            reason = getattr(error, "strerror", None) or str(error)
+            raise DaemonError(f"could not bind {host}:{port}: {reason}") from error
         with locked_runtime(runtime_fd):
             current = read_state(runtime_fd)
             if (not current or current.get("instance_id") != instance_id

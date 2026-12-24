@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "updated": "2026-12-22",
+  "description": "Reusable, load-on-demand skill library. Each skill is defined once and rendered to native client formats by the adapters. No skill runs automatically; activation requires an explicit task match.",
+  "skills": [
+    {
+      "id": "code-review",
+      "name": "Code Review",
+      "description": "Structured code review with critical/important/suggestions/notes tiers: correctness bugs, security issues, missing tests, performance.",
+      "license": "MIT",
+      "source": "techbuzzz/awesome-opencode",
+      "source_ref": "skills/code-review",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/code-review/SKILL.md",
+        "codex": "system prompt + review framework",
+        "claude_code": "system prompt + review framework",
+        "ash": "system prompt + review framework"
+      },
+      "load_on_demand": true,
+      "version": "0.1.0"
+    },
+    {
+      "id": "security-audit",
+      "name": "Security Audit",
+      "description": "Security audit for secrets, injection, least-privilege boundaries and unsafe changes; reports only, never prints secrets.",
+      "license": "MIT",
+      "source": "techbuzzz/awesome-opencode",
+      "source_ref": "skills/security-audit",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/security-audit/SKILL.md",
+        "codex": "system prompt + audit checklist",
+        "claude_code": "system prompt + audit checklist",
+        "ash": "system prompt + audit checklist"
+      },
+      "load_on_demand": true,
+      "version": "0.1.0"
+    },
+    {
+      "id": "tdd",
+      "name": "Test-Driven Development",
+      "description": "TDD cycle: write failing test, implement to pass, refactor. Tests written in parallel with implementation from the contract.",
+      "license": "MIT",
+      "source": "techbuzzz/awesome-opencode",
+      "source_ref": "skills/tdd",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/tdd/SKILL.md",
+        "codex": "system prompt + TDD cycle",
+        "claude_code": "system prompt + TDD cycle",
+        "ash": "system prompt + TDD cycle"
+      },
+      "load_on_demand": true,
+      "version": "0.1.0"
+    },
+    {
+      "id": "context7-docs",
+      "name": "Context7 Docs",
+      "description": "Fetch current, version-specific library documentation (resolve-library-id -> query-docs) instead of relying on stale training data. Reduces hallucination and context consumption.",
+      "license": "MIT",
+      "source": "upstash/context7",
+      "source_ref": "skills/context7-mcp/SKILL.md",
+      "compatibility": {
+        "opencode": "native skill + context7 MCP server",
+        "codex": "MCP server",
+        "claude_code": "MCP server",
+        "ash": "context7 MCP server candidate (gated)"
+      },
+      "native_format": {
+        "opencode": "skills/context7-mcp/SKILL.md",
+        "codex": "MCP tool calls resolve-library-id/query-docs",
+        "claude_code": "MCP tool calls resolve-library-id/query-docs",
+        "ash": "mcp_hub context7 server entry (config change required)"
+      },
+      "load_on_demand": true,
+      "version": "4.0.3"
+    },
+    {
+      "id": "web-research",
+      "name": "Web Research",
+      "description": "Internet and GitHub research with verifiable sources; cross-checks two sources for any important point. Returns exact links and confidence level.",
+      "license": "MIT",
+      "source": "Sunderrrr/opencode-prerequisites",
+      "source_ref": "config/skills/web-research",
+      "compatibility": {
+        "opencode": "native skill",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "config/skills/web-research/SKILL.md",
+        "codex": "system prompt + research method",
+        "claude_code": "system prompt + research method",
+        "ash": "system prompt + research method"
+      },
+      "load_on_demand": true,
+      "version": "1.1.0"
+    },
+    {
+      "id": "anti-ia-detection",
+      "name": "Anti-IA Detection",
+      "description": "Avoids AI-generated wording patterns in produced text so output reads naturally.",
+      "license": "MIT",
+      "source": "Sunderrrr/opencode-prerequisites",
+      "source_ref": "config/skills/anti-ia-detection",
+      "compatibility": {
+        "opencode": "native skill",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "config/skills/anti-ia-detection/SKILL.md",
+        "codex": "system prompt + wording rules",
+        "claude_code": "system prompt + wording rules",
+        "ash": "system prompt + wording rules"
+      },
+      "load_on_demand": true,
+      "version": "1.1.0"
+    },
+    {
+      "id": "git-flow",
+      "name": "Git Flow",
+      "description": "Git branching and release workflow guidance; conventional, well-scoped commits.",
+      "license": "MIT",
+      "source": "techbuzzz/awesome-opencode",
+      "source_ref": "skills/git-flow",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/git-flow/SKILL.md",
+        "codex": "system prompt + git-flow rules",
+        "claude_code": "system prompt + git-flow rules",
+        "ash": "system prompt + git-flow rules"
+      },
+      "load_on_demand": true,
+      "version": "0.1.0"
+    },
+    {
+      "id": "design-taste",
+      "name": "Design Taste",
+      "description": "Art direction before code: pick a direction from the brief, set hierarchy, type, spacing and motion, then build instead of defaulting to a generic AI layout.",
+      "license": "MIT",
+      "source": "Leonxlnx/taste-skill",
+      "source_ref": "skills/taste-skill",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/taste-skill/SKILL.md",
+        "codex": "system prompt + design direction",
+        "claude_code": "system prompt + design direction",
+        "ash": "system prompt + design direction"
+      },
+      "load_on_demand": true,
+      "version": "2.6.0"
+    },
+    {
+      "id": "design-direction",
+      "name": "Design Direction (Hallmark)",
+      "description": "Anti-AI-slop design floor: tokens only, no transition: all, no layout animation, no reflexive purple gradients, accessible focus and reduced motion, one idea per screen.",
+      "license": "MIT",
+      "source": "Nutlope/hallmark",
+      "source_ref": "skills/hallmark",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form (node sloplint optional, not required)"
+      },
+      "native_format": {
+        "opencode": "skills/hallmark/SKILL.md",
+        "codex": "system prompt + design floor",
+        "claude_code": "system prompt + design floor",
+        "ash": "system prompt + design floor"
+      },
+      "load_on_demand": true,
+      "version": "2.0.0"
+    },
+    {
+      "id": "design-critique",
+      "name": "Design Critique (Impeccable)",
+      "description": "Structured design review and refinement: critique, audit, polish, typeset, layout, harden, adapt, with a craft floor and accessibility/performance checks.",
+      "license": "Apache-2.0",
+      "source": "pbakaus/impeccable",
+      "source_ref": "plugin/skills/impeccable",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "native skill markdown",
+        "ash": "shared prompt form (engine CLI optional, requires Rust build)"
+      },
+      "native_format": {
+        "opencode": "plugin/skills/impeccable/SKILL.md",
+        "codex": "system prompt + critique rubric",
+        "claude_code": ".claude/skills/impeccable/SKILL.md",
+        "ash": "system prompt + critique rubric"
+      },
+      "load_on_demand": true,
+      "version": "4.13.20"
+    },
+    {
+      "id": "design-unslop",
+      "name": "Unslop",
+      "description": "Detect and remove AI tells across prose, docs, UI copy, code, naming and frontend design: ban lists plus prevent/detect rules per surface.",
+      "license": "MIT",
+      "source": "nattergabriel/unslop",
+      "source_ref": "skills/unslop",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "shared prompt form",
+        "ash": "shared prompt form"
+      },
+      "native_format": {
+        "opencode": "skills/unslop/SKILL.md",
+        "codex": "system prompt + de-slop rules",
+        "claude_code": "system prompt + de-slop rules",
+        "ash": "system prompt + de-slop rules"
+      },
+      "load_on_demand": true,
+      "version": "unversioned"
+    },
+    {
+      "id": "design-canvas",
+      "name": "Superdesign",
+      "description": "Design exploration on the Superdesign canvas: compare directions across models, build design systems and components, export presentations and graphics.",
+      "license": "MIT",
+      "source": "superdesigndev/superdesign-skill",
+      "source_ref": "skills/superdesign",
+      "compatibility": {
+        "opencode": "native skill markdown",
+        "codex": "shared prompt form",
+        "claude_code": "native skill markdown",
+        "ash": "reference only (requires the hosted Superdesign canvas/CLI)"
+      },
+      "native_format": {
+        "opencode": "skills/superdesign/SKILL.md",
+        "codex": "system prompt + canvas workflow",
+        "claude_code": "skills/superdesign/SKILL.md",
+        "ash": "reference notes only"
+      },
+      "load_on_demand": true,
+      "version": "0.6.0"
+    }
+  ]
+}

@@ -28,6 +28,8 @@ SESSION_COOKIE = "ash_owner_session"
 SESSION_TTL_SECONDS = 8 * 3600
 MIN_TOKEN_LENGTH = 16
 MAX_BODY = 4096
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_WINDOW_SECONDS = 300
 ORDER_STATUSES = ("created", "paid", "failed", "cancelled", "expired")
 
 _CSP = (
@@ -55,6 +57,8 @@ class OwnerPortalServer(ThreadingHTTPServer):
         self.owner_token = owner_token
         self.payments_db = Path(db_path)
         self.owner_sessions: dict[str, float] = {}
+        # peer address -> (failed attempts, window start) for /login backoff.
+        self.login_attempts: dict[str, tuple[int, float]] = {}
         self.owner_lock = threading.Lock()
         super().__init__(address, _Handler)
 
@@ -358,17 +362,72 @@ class _Handler(BaseHTTPRequestHandler):
             return {}
         return {key: values[0] for key, values in parsed.items() if values}
 
+    def _origin_allowed(self) -> bool:
+        """Reject cross-site form posts while still allowing a documented tunnel.
+
+        The Host allowlist is not enforced here because the portal is documented
+        for owner-managed tunnels; instead the Origin (when present) must match
+        the Host actually used for the request.
+        """
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        try:
+            parsed_origin = urlsplit(origin)
+            parsed_host = urlsplit("//" + self.headers.get("Host", ""))
+            origin_port = parsed_origin.port
+            host_port = parsed_host.port
+        except ValueError:
+            return False
+        if parsed_origin.scheme not in {"http", "https"}:
+            return False
+        if parsed_origin.hostname != parsed_host.hostname:
+            return False
+        if origin_port is not None and host_port is not None:
+            return origin_port == host_port
+        # Behind an HTTPS tunnel the browser origin is https://host (implicit
+        # 443) while the Host header usually carries no port.
+        return (
+            parsed_origin.scheme == "https"
+            and origin_port in (None, 443)
+            and host_port in (None, 443)
+        )
+
     def do_POST(self):
         path = urlsplit(self.path).path
+        if not self._origin_allowed():
+            self._send(403, self._page("Forbidden", "<h1>Forbidden</h1>"),
+                       "text/html; charset=utf-8")
+            return
         if path == "/login":
             form = self._read_form()
             supplied = form.get("token", "")
+            peer = self.client_address[0] if self.client_address else "unknown"
+            now = time.time()
+            with self.server.owner_lock:
+                count, window = self.server.login_attempts.get(peer, (0, now))
+                if now - window > LOGIN_WINDOW_SECONDS:
+                    count, window = 0, now
+                wait = max(1, int(LOGIN_WINDOW_SECONDS - (now - window)))
+                limited = count >= LOGIN_MAX_ATTEMPTS
+            if limited:
+                _audit("owner.portal.login", "rate-limited")
+                self._send(
+                    429,
+                    self._page("Too many attempts",
+                               f"<h1>Too many attempts</h1><p>Try again in {wait} seconds.</p>"),
+                    "text/html; charset=utf-8",
+                )
+                return
             if not _constant_time_equal(supplied, self.server.owner_token):
+                with self.server.owner_lock:
+                    self.server.login_attempts[peer] = (count + 1, window)
                 _audit("owner.portal.login", "denied")
                 self._redirect("/login?error=1")
                 return
             token = secrets.token_urlsafe(32)
             with self.server.owner_lock:
+                self.server.login_attempts.pop(peer, None)
                 self.server.owner_sessions[token] = time.time() + SESSION_TTL_SECONDS
             _audit("owner.portal.login", "success")
             secure = "; Secure" if os.getenv("ASH_OWNER_SECURE_COOKIE") == "1" else ""

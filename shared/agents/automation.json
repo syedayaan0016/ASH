@@ -1,0 +1,16 @@
+{
+  "id": "automation",
+  "name": "AUTOMATION",
+  "description": "Workflow and agent automation specialist. Owns structured handoff records, scheduled jobs, MCP connectivity checks and duplicate-task detection. Keeps shared memory concise and searchable; never exposes credentials in shared context.",
+  "specialization": "automation",
+  "capabilities": ["workflow-automation", "handoff-records", "mcp-connectivity", "duplicate-task-detection", "shared-memory"],
+  "harnesses": ["ash", "opencode", "codex", "antigem"],
+  "required_providers": ["reasoning"],
+  "tools": ["read", "write", "test", "shell", "network"],
+  "context_scope": ["task", "agent_results", "approved_decisions"],
+  "source": "shared",
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "gate_role": false,
+  "legacy_role": null
+}

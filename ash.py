@@ -111,7 +111,18 @@ def main(argv=None):
             } else 2
 
         from ash_ui.server import create_server
-        server = create_server(args.host, args.port)
+        try:
+            server = create_server(args.host, args.port)
+        except OSError as error:
+            reason = getattr(error, "strerror", None) or str(error)
+            print(f"ASH UI could not start on {args.host}:{args.port}: {reason}",
+                  file=sys.stderr)
+            print("Another ASH instance may be using the port. Stop it with "
+                  "`ash ui --stop`, or choose another --port.", file=sys.stderr)
+            return 2
+        except ValueError as error:
+            print(f"ASH UI could not start: {error}", file=sys.stderr)
+            return 2
         print(f"ASH {__version__} Liquid Glass → http://{args.host}:{server.server_port}", flush=True)
         print("Press Ctrl+C to stop. Bound to loopback only.", flush=True)
         try:

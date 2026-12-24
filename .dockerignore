@@ -2,7 +2,11 @@
 .gitignore
 .dockerignore
 .env
-.env.*.local
+.env.*
+!.env.example
+build/
+automation/logs/
+automation/proposals/
 __pycache__
 *.pyc
 *.pyo
@@ -14,6 +18,9 @@ venv/
 # Runtime state (created at runtime, not baked into the image).
 automation/state/
 memory/
+config/github_tokens.json
+core/config/
+core/automation/
 
 # Not needed to run the service.
 tests/

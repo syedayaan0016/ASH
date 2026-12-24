@@ -1,0 +1,25 @@
+== shared agent registry ==
+count 20
+software-architect source=workforce gate=False tools=read,git-read providers=reasoning
+backend-developer source=workforce gate=False tools=read,write,test providers=coding
+frontend-developer source=workforce gate=False tools=read,write,test providers=coding
+android-developer source=workforce gate=False tools=read,write,test,shell providers=coding
+test-engineer source=workforce gate=False tools=read,test providers=deterministic
+code-reviewer source=workforce gate=False tools=read,git-read providers=review
+debugging-specialist source=workforce gate=False tools=read,test,shell providers=coding
+security-auditor source=workforce gate=False tools=read,git-read providers=review
+permission-auditor source=workforce gate=False tools=read,git-read providers=review
+ui-ux-designer source=workforce gate=False tools=read providers=reasoning
+documentation-specialist source=workforce gate=False tools=read,write providers=reasoning
+provider-specialist source=workforce gate=False tools=read,test providers=coding
+context-manager source=workforce gate=False tools=read providers=reasoning
+titan source=shared gate=True tools=read,write,test,shell,git-read providers=reasoning
+sage source=shared gate=True tools=read,git-read providers=review
+database source=shared gate=False tools=read,write,test,shell providers=coding
+devops source=shared gate=False tools=read,write,test,shell,network providers=coding
+researcher source=shared gate=False tools=read,network,git-read providers=reasoning
+optimizer source=shared gate=False tools=read,test providers=coding
+automation source=shared gate=False tools=read,write,test,shell,network providers=reasoning
+== provider ids ==
+('gemini', 'groq', 'cloudflare-workers-ai', 'openrouter', 'sambanova', 'ollama', 'llama-cpp', 'openai', 'anthropic', 'perplexity', 'deepseek')
+('gemini', 'groq', 'cloudflare-workers-ai', 'openrouter', 'sambanova', 'ollama', 'llama-cpp', 'openai', 'anthropic', 'perplexity', 'deepseek')

@@ -1,0 +1,6 @@
+captured_at_utc=2026-12-24T20:46:04Z
+captured_at_local=2026-12-25T02:16:04+0530
+branch=milestone/0.3.4-security-reliability
+head=d8c6f143899e8c86a5925fcef8296d688b8fa6ee
+head_short=d8c6f14
+dirty_entries=104

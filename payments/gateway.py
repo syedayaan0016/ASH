@@ -226,8 +226,14 @@ def verify_webhook(provider, payload, headers, now=None):
         return True
 
     if provider == "mock":
-        secret = _env("ASH_MOCK_WEBHOOK_SECRET", "mock-secret")
+        # No default secret: a predictable one lets anyone who reaches the
+        # webhook port forge events. The mock provider is for explicit tests.
+        secret = _env("ASH_MOCK_WEBHOOK_SECRET")
+        if not secret:
+            raise PaymentError("mock: webhook secret is not configured.")
         signature = _header(headers, "X-Mock-Signature")
+        if not signature:
+            return False
         expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected.encode(), signature.encode())
 

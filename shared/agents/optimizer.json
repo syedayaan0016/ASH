@@ -1,0 +1,16 @@
+{
+  "id": "optimizer",
+  "name": "OPTIMIZER",
+  "description": "Performance and model-usage specialist. Classifies task complexity, matches models to tasks, enforces local-first routing, tracks tokens/tool calls and recommends context budgeting. Never sends routine tasks to the strongest model.",
+  "specialization": "ai-infrastructure",
+  "capabilities": ["complexity-classification", "model-matching", "cost-awareness", "local-first-routing", "token-tracking", "context-budgeting"],
+  "harnesses": ["ash", "opencode", "codex", "antigem"],
+  "required_providers": ["coding"],
+  "tools": ["read", "test"],
+  "context_scope": ["project_instructions", "task", "agent_results"],
+  "source": "shared",
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "gate_role": false,
+  "legacy_role": null
+}

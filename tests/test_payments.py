@@ -177,3 +177,9 @@ def test_webhook_server_end_to_end():
 def test_webhook_server_refuses_non_loopback():
     with pytest.raises(ValueError):
         create_webhook_server("0.0.0.0", 0)
+
+
+def test_mock_webhook_requires_configured_secret(monkeypatch):
+    monkeypatch.delenv("ASH_MOCK_WEBHOOK_SECRET", raising=False)
+    with pytest.raises(gateway.PaymentError):
+        gateway.verify_webhook("mock", b'{"event": "payment.captured"}', {})

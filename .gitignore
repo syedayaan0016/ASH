@@ -7,6 +7,10 @@
 memory/
 config/identity.json
 config/personality.json
+config/github_tokens.json
+# Never write runtime state under the source package (defense in depth).
+core/config/
+core/automation/
 generated/
 
 # Existing backups
