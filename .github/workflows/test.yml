@@ -24,13 +24,12 @@ jobs:
           python -m pip install -r requirements-dev.txt
       - name: Compile
         run: python -m compileall -q .
-      - name: Lint (ruff, report-only)
-        # Owner decision 2026-12-25: non-blocking until the 730 pre-existing
-        # violations are addressed; annotations still surface issues in CI.
-        continue-on-error: true
+      - name: Lint (ruff)
+        # Honest gate (owner decision 2026-12-25): fails while the pre-existing
+        # violations remain. SAGE: PARTIALLY VERIFIED until they are resolved.
         run: |
           python -m pip install ruff
-          ruff check . --output-format=github
+          ruff check .
       - name: Test
         run: python -m pytest -q
 
@@ -49,6 +48,10 @@ jobs:
         run: bash scripts/launch_check.sh
       - name: Release identity
         run: bash scripts/release_check.sh
+      - name: Regression detection (tests + ruff vs baseline)
+        run: |
+          python -m pip install ruff
+          bash scripts/regression_check.sh
       - name: Dependency vulnerability scan
         run: |
           python -m pip install pip-audit
